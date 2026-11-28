@@ -1,0 +1,20 @@
+[Unit]
+Description=airclip clipboard sync server
+After=network.target
+
+[Service]
+User=airclip
+Group=airclip
+StateDirectory=airclip
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/airclip
+UMask=0077
+ExecStart=/usr/local/bin/airclip-server --database /var/lib/airclip/history.sqlite serve
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,181 @@
+//! The dialogs for first-run setup and pairing.
+
+use crate::{
+	form::{self, Field, Form, Invalid, Job, Outcome},
+	session, ui,
+};
+use airclip_core::{AdminSession, Pairing, ServerAddress, ServerError};
+use airclip_protocol::DEFAULT_PORT;
+use wxdragon::prelude::*;
+
+pub struct Configured {
+	pub pairing: Pairing,
+	pub admin: Option<AdminSession>,
+}
+
+/// Returns `None` if the user cancels. The host and port survive every retry and "Back".
+pub fn run(parent: &dyn WxWidget) -> Option<Configured> {
+	let mut host = String::new();
+	let mut port = DEFAULT_PORT.to_string();
+	loop {
+		let (server, password_set, entered_host, entered_port) = connect(parent, &host, &port)?;
+		(host, port) = (entered_host, entered_port);
+		if let Some(configured) = authenticate(parent, server, password_set) {
+			return Some(configured);
+		}
+	}
+}
+
+fn connect(
+	parent: &dyn WxWidget,
+	host: &str,
+	port: &str,
+) -> Option<(ServerAddress, bool, String, String)> {
+	let form = Form {
+		title: "Connect to AirClip server",
+		intro: "Enter the address of your AirClip server. It must be reachable over HTTPS.",
+		fields: vec![
+			Field::text("Server &host:", host),
+			Field::text("Server &port:", port),
+		],
+		submit: "&Connect",
+		alternate: None,
+		cancel: "Cancel",
+		working: "Connecting to the server…",
+	};
+	let outcome = form::show(parent, form, |values| {
+		let (host, port) = (values[0].clone(), values[1].clone());
+		let server = session::server_from_input(&host, &port).map_err(|error| {
+			let field = usize::from(port.trim().parse::<u16>().map_or(true, |port| port == 0));
+			(field, error.to_string())
+		})?;
+		Ok(Box::new(move || {
+			let password_set = server.master_password_set()?;
+			Ok((server, password_set, host, port))
+		}) as Job<_>)
+	});
+	match outcome {
+		Outcome::Submitted(connected) => Some(connected),
+		_ => None,
+	}
+}
+
+/// Returns `None` to go back to the server address.
+fn authenticate(
+	parent: &dyn WxWidget,
+	server: ServerAddress,
+	mut password_set: bool,
+) -> Option<Configured> {
+	loop {
+		if !password_set {
+			match new_password(parent, server.clone(), pair_this_device)? {
+				Some(configured) => return Some(configured),
+				None => {
+					ui::show_error(parent, &ServerError::AlreadySetUp.to_string());
+					password_set = true;
+					continue;
+				}
+			}
+		}
+		match sign_in(parent, server.clone()) {
+			Outcome::Submitted(configured) => return Some(configured),
+			Outcome::Alternate => {
+				if let Some(pairing) = pair_with_code(parent, server.clone()) {
+					return Some(Configured {
+						pairing,
+						admin: None,
+					});
+				}
+			}
+			Outcome::Cancelled => return None,
+		}
+	}
+}
+
+fn pair_this_device(admin: AdminSession) -> anyhow::Result<Configured> {
+	Ok(Configured {
+		pairing: session::pair_as_admin(&admin)?,
+		admin: Some(admin),
+	})
+}
+
+/// `then` runs on the worker thread once the password exists. The inner `None` means
+/// another administrator created a different password first.
+pub fn new_password<T: Send + 'static>(
+	parent: &dyn WxWidget,
+	server: ServerAddress,
+	then: fn(AdminSession) -> anyhow::Result<T>,
+) -> Option<Option<T>> {
+	let form = Form {
+		title: "Set master password",
+		intro: "This server has no master password. Create one to protect administration. It cannot be recovered and is not saved on this device.",
+		fields: vec![
+			Field::password("&Master password:"),
+			Field::password("Con&firm master password:"),
+		],
+		submit: "&Set password",
+		alternate: None,
+		cancel: "Back",
+		working: "Setting the master password…",
+	};
+	let outcome = form::show(parent, form, move |values| {
+		session::check_new_password(&values[0], &values[1])?;
+		let (server, password) = (server.clone(), values[0].clone());
+		Ok(Box::new(move || {
+			session::create_password(&server, &password)?
+				.map(then)
+				.transpose()
+		}) as Job<_>)
+	});
+	match outcome {
+		Outcome::Submitted(result) => Some(result),
+		_ => None,
+	}
+}
+
+pub fn require_password(values: &[String]) -> Result<String, Invalid> {
+	if values[0].is_empty() {
+		Err((0, "Enter the master password.".into()))
+	} else {
+		Ok(values[0].clone())
+	}
+}
+
+fn sign_in(parent: &dyn WxWidget, server: ServerAddress) -> Outcome<Configured> {
+	let form = Form {
+		title: "Pair this device",
+		intro: "Sign in with the master password, or pair with a one-time code from a device that is already set up.",
+		fields: vec![Field::password("&Master password:")],
+		submit: "&Sign in and pair",
+		alternate: Some("Pair with a &one-time code"),
+		cancel: "Back",
+		working: "Signing in and pairing…",
+	};
+	form::show(parent, form, move |values| {
+		let (server, password) = (server.clone(), require_password(values)?);
+		Ok(Box::new(move || pair_this_device(server.log_in(&password)?)) as Job<_>)
+	})
+}
+
+fn pair_with_code(parent: &dyn WxWidget, server: ServerAddress) -> Option<Pairing> {
+	let form = Form {
+		title: "Pair with a one-time code",
+		intro: "On a device that is already set up, choose Server, then Generate one-time code. Enter that code here before it expires.",
+		fields: vec![Field::text("One-time &code:", "")],
+		submit: "&Pair",
+		alternate: None,
+		cancel: "Back",
+		working: "Pairing this device…",
+	};
+	let outcome = form::show(parent, form, move |values| {
+		let (server, code) = (server.clone(), values[0].clone());
+		if code.trim().is_empty() {
+			return Err((0, "Enter the one-time code.".into()));
+		}
+		Ok(Box::new(move || session::pair_with_code(&server, &code)) as Job<_>)
+	});
+	match outcome {
+		Outcome::Submitted(pairing) => Some(pairing),
+		_ => None,
+	}
+}
