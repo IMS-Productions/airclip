@@ -126,3 +126,27 @@ fn reconnect_attempts_do_not_change_what_is_reported() {
 	assert_eq!(lost.next(&SyncStatus::Ready), Connection::Connected);
 	assert!(!Connection::Connecting.worth_announcing());
 }
+
+#[test]
+fn pausing_history_is_remembered_and_keeps_other_settings() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let pairing = Pairing {
+		server_url: "https://localhost/".into(),
+		device_id: Default::default(),
+		device_token: "ab".repeat(32),
+		trusted_ca_pem: None,
+	};
+	let core = Core::open(directory.path(), Some(pairing))?;
+	assert!(!history_paused(&core)?);
+	core.set_settings(serde_json::json!({"other": 1}))?;
+	set_history_paused(&core, true)?;
+	drop(core);
+	let core = Core::open(directory.path(), None)?;
+	assert!(history_paused(&core)?);
+	assert_eq!(core.settings()?["other"], 1);
+	// A hand-edited settings value that is not an object must not break the toggle.
+	core.set_settings(serde_json::json!("nonsense"))?;
+	set_history_paused(&core, true)?;
+	assert!(history_paused(&core)?);
+	Ok(())
+}

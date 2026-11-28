@@ -314,6 +314,12 @@ impl Core {
 		Ok(())
 	}
 
+	/// Changes whenever stored data does, so a host can poll cheaply before rereading `history()`.
+	/// Only comparable within one open core.
+	pub fn revision(&self) -> Result<u64> {
+		Ok(self.lock()?.db.total_changes())
+	}
+
 	pub fn history(&self) -> Result<Vec<Clip>> {
 		let local = self.lock()?;
 		let mut statement = local.db.prepare("SELECT id,text FROM visible_history ORDER BY (sequence IS NULL) DESC,COALESCE(sequence,position) DESC,id")?;

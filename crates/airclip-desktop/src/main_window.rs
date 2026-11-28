@@ -1,6 +1,7 @@
 use crate::{
-	code_dialog,
+	background, clipboard, code_dialog,
 	form::{self, Field, Form, Job, Outcome},
+	history_view::HistoryView,
 	session::{self, Connection, IssuedCode},
 	setup,
 	task::Task,
@@ -9,9 +10,20 @@ use crate::{
 use airclip_core::{AdminSession, Core, ServerError, SyncHandle};
 use anyhow::Result;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use wx_utils::tray::{Tray, Visibility};
 use wxdragon::{event::MenuEvents, prelude::*, timer::Timer};
 
 const ID_GENERATE_CODE: Id = ID_HIGHEST + 10;
+const ID_PAUSE: Id = ID_HIGHEST + 11;
+const ID_TRAY: Id = ID_HIGHEST + 12;
+/// Command+M is already Minimize on macOS.
+const TRAY_ITEM: &str = if cfg!(target_os = "macos") {
+	"Minimize to &tray\tCtrl+Shift+M"
+} else {
+	"Minimize to &tray\tCtrl+M"
+};
+const TITLE: &str = "AirClip";
+const PAUSED_TITLE: &str = "AirClip (history paused)";
 const POLL_MILLISECONDS: i32 = 200;
 const START_DELAY_MILLISECONDS: i32 = 50;
 
@@ -22,21 +34,27 @@ struct State {
 	/// Held in memory only.
 	admin: Option<AdminSession>,
 	request: Option<Task<IssuedCode>>,
+	tray: Option<(Rc<Visibility>, Rc<Tray>)>,
+	/// Exit was chosen from the tray, and open dialogs are being closed first.
+	exiting: bool,
 }
 
 #[derive(Clone)]
 struct MainWindow {
 	frame: Frame,
+	history: HistoryView,
 	status: TextCtrl,
 	announcer: StaticText,
 	state: Rc<RefCell<State>>,
 }
 
 pub fn open(directory: PathBuf) {
-	let frame = Frame::builder().with_title("AirClip").build();
-	frame.set_size(frame.from_dip(Size::new(520, 200)));
+	let frame = Frame::builder().with_title(TITLE).build();
+	frame.set_size(frame.from_dip(Size::new(520, 480)));
 	let panel = Panel::builder(&frame).build();
 	let layout = BoxSizer::builder(Orientation::Vertical).build();
+	let announcer = ui::announcer(&panel);
+	let history = HistoryView::new(frame, &panel, &layout, announcer);
 	ui::add(
 		&layout,
 		&StaticText::builder(&panel)
@@ -50,13 +68,13 @@ pub fn open(directory: PathBuf) {
 		.build();
 	layout.add(&status, 0, SizerFlag::All | SizerFlag::Expand, 6);
 
-	let announcer = ui::announcer(&panel);
 	panel.set_sizer(layout, true);
 	frame.centre();
 	frame.show(true);
 
 	let window = MainWindow {
 		frame,
+		history,
 		status,
 		announcer,
 		state: Rc::new(RefCell::new(State {
@@ -65,6 +83,8 @@ pub fn open(directory: PathBuf) {
 			connection: Connection::Connecting,
 			admin: None,
 			request: None,
+			tray: None,
+			exiting: false,
 		})),
 	};
 
@@ -93,14 +113,21 @@ pub fn open(directory: PathBuf) {
 		let window = window.clone();
 		move |_| {
 			window.refresh_status();
+			window.history.record();
+			window.history.refresh();
 			window.finish_request();
+			window.finish_exit();
 		}
 	});
 	frame.on_menu_selected({
 		let window = window.clone();
 		move |event| {
-			if event.get_id() == ID_GENERATE_CODE {
-				window.generate_code();
+			window.history.on_menu(event.get_id());
+			match event.get_id() {
+				ID_GENERATE_CODE => window.generate_code(),
+				ID_PAUSE => window.toggle_pause(),
+				ID_TRAY => window.hide_to_tray(),
+				_ => {}
 			}
 		}
 	});
@@ -131,18 +158,43 @@ impl MainWindow {
 			}
 		};
 		let sync = core.start_sync()?;
+		let paused = session::history_paused(&core)?;
+		self.history.attach(core.clone(), paused);
 		{
 			let mut state = self.state.borrow_mut();
 			state.core = Some(core);
 			state.sync = Some(sync);
 		}
-		self.add_server_menu();
+		self.add_menus();
+		self.add_tray();
+		self.show_paused(paused);
 		self.status.set_value(Connection::Connecting.describe());
-		self.status.set_focus();
+		self.history.focus();
+		if paused {
+			self.history.announce("History paused.");
+		}
 		Ok(true)
 	}
 
-	fn add_server_menu(&self) {
+	fn add_menus(&self) {
+		let file = Menu::builder().build();
+		file.append(
+			ID_TRAY,
+			TRAY_ITEM,
+			"Hide the window and keep running",
+			ItemKind::Normal,
+		);
+		let mut bar = MenuBar::builder().append(file, "&File");
+		if clipboard::SUPPORTED {
+			let history = Menu::builder().build();
+			history.append(
+				ID_PAUSE,
+				"&Pause history",
+				"Stop adding copied text to history",
+				ItemKind::Check,
+			);
+			bar = bar.append(history, "&History");
+		}
 		let server = Menu::builder().build();
 		server.append(
 			ID_GENERATE_CODE,
@@ -151,8 +203,101 @@ impl MainWindow {
 			ItemKind::Normal,
 		);
 		self.frame
-			.set_menu_bar(MenuBar::builder().append(server, "&Server").build());
+			.set_menu_bar(bar.append(server, "&Server").build());
 		self.frame.layout();
+	}
+
+	fn add_tray(&self) {
+		let visibility = Rc::new(Visibility::new(self.frame));
+		let (clicked, toggled) = (self.clone(), self.clone());
+		let tray = Tray::builder(TITLE)
+			.on_click(move || clicked.show_from_tray())
+			.on_show_hide(move || {
+				if background::is_hidden(toggled.frame) {
+					toggled.show_from_tray();
+				} else {
+					toggled.hide_to_tray();
+				}
+			})
+			.build(&self.frame);
+		let window = self.clone();
+		tray.on_exit(move || {
+			// This runs in the icon's own menu handler, and closing the frame deletes the icon,
+			// so the poll timer does the closing.
+			window.state.borrow_mut().exiting = true;
+		});
+		self.state.borrow_mut().tray = Some((visibility, Rc::new(tray)));
+	}
+
+	fn visibility(&self) -> Option<Rc<Visibility>> {
+		let state = self.state.borrow();
+		state
+			.tray
+			.as_ref()
+			.map(|(visibility, _)| visibility.clone())
+	}
+
+	fn hide_to_tray(&self) {
+		if let Some(visibility) = self.visibility() {
+			background::hide(&visibility, self.frame);
+		}
+	}
+
+	fn show_from_tray(&self) {
+		let Some(visibility) = self.visibility() else {
+			return;
+		};
+		// An open dialog gets focus back instead of the list behind it.
+		let in_dialog = visibility.has_dialog();
+		background::show(&visibility);
+		if !in_dialog {
+			self.history.focus();
+		}
+	}
+
+	/// Closing the frame under a modal dialog upsets wxWidgets, so dialogs go first.
+	fn finish_exit(&self) {
+		if !self.state.borrow().exiting {
+			return;
+		}
+		if let Some(visibility) = self.visibility()
+			&& !visibility.close_dialog()
+		{
+			self.frame.close(true);
+		}
+	}
+
+	fn toggle_pause(&self) {
+		// Whatever was copied before pausing is still saved.
+		self.history.record();
+		let paused = !self.history.paused();
+		self.history.set_paused(paused);
+		self.show_paused(paused);
+		self.history.announce(if paused {
+			"History paused."
+		} else {
+			"History resumed."
+		});
+		let core = self.state.borrow().core.clone();
+		if let Some(core) = core
+			&& let Err(error) = session::set_history_paused(&core, paused)
+		{
+			ui::show_error(
+				&self.frame,
+				&format!("Could not remember this setting. {error:#}"),
+			);
+			self.history.focus();
+		}
+	}
+
+	fn show_paused(&self, paused: bool) {
+		if clipboard::SUPPORTED
+			&& let Some(bar) = self.frame.get_menu_bar()
+		{
+			bar.check_item(ID_PAUSE, paused);
+		}
+		self.frame
+			.set_title(if paused { PAUSED_TITLE } else { TITLE });
 	}
 
 	fn announce(&self, message: &str) {
@@ -210,15 +355,16 @@ impl MainWindow {
 			}
 			Err(error) => {
 				ui::show_error(&self.frame, &error.to_string());
-				self.status.set_focus();
+				self.history.focus();
 			}
 		}
 	}
 
 	fn show_code(&self, issued: IssuedCode) {
 		self.state.borrow_mut().admin = Some(issued.admin.clone());
+		self.history.ignore(issued.code.clone());
 		code_dialog::show(&self.frame, &issued);
-		self.status.set_focus();
+		self.history.focus();
 	}
 
 	fn sign_in_for_code(&self) {
@@ -263,7 +409,7 @@ impl MainWindow {
 		};
 		match issued {
 			Some(issued) => self.show_code(issued),
-			None => self.status.set_focus(),
+			None => self.history.focus(),
 		}
 	}
 }

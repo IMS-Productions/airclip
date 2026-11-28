@@ -14,7 +14,23 @@ airclip-core = { path = "../airclip-core" }
 airclip-protocol.workspace = true
 anyhow.workspace = true
 live-region = "0.3"
+quiet-list = "0.1.1"
+serde_json.workspace = true
+uuid.workspace = true
+wx-utils = { version = "0.5.3", features = ["tray"] }
 wxdragon = { version = "0.9.25", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+	"Win32_Foundation",
+	"Win32_System_DataExchange",
+	"Win32_System_Memory",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSPasteboard", "NSResponder"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSString"] }
 
 [dev-dependencies]
 airclip-server = { path = "../airclip-server" }

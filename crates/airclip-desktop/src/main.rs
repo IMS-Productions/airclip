@@ -1,7 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod background;
+mod capture;
+mod clipboard;
 mod code_dialog;
 mod form;
+mod history;
+mod history_view;
 mod main_window;
 mod session;
 mod setup;

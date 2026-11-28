@@ -804,3 +804,30 @@ fn accepting_a_new_stream_keeps_old_history_in_order_below_it() -> Result<()> {
 	assert_eq!(texts, ["unsent", "new", "old second", "old first"]);
 	Ok(())
 }
+
+#[test]
+fn history_revision_moves_only_when_stored_data_changes() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let core = Core::open(directory.path(), Some(pairing()))?;
+	let before = core.revision()?;
+	core.history()?;
+	assert_eq!(core.revision()?, before);
+	let id = core.capture("one".into())?.unwrap();
+	let captured = core.revision()?;
+	assert_ne!(captured, before);
+	core.receive(Change {
+		sequence: 1,
+		mutation: Mutation {
+			id: Uuid::new_v4(),
+			operation: Operation::Add {
+				clip_id: Uuid::new_v4(),
+				text: "remote".into(),
+			},
+		},
+	})?;
+	let received = core.revision()?;
+	assert_ne!(received, captured);
+	core.delete(id)?;
+	assert_ne!(core.revision()?, received);
+	Ok(())
+}

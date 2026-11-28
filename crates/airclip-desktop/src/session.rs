@@ -12,6 +12,7 @@ use std::{
 
 const CA_FILE_VARIABLE: &str = "AIRCLIP_CA_FILE";
 const MAX_DEVICE_NAME_BYTES: usize = 128;
+const PAUSED_SETTING: &str = "history_paused";
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub fn data_directory() -> Result<PathBuf> {
@@ -34,6 +35,19 @@ pub fn open_saved(directory: &Path) -> Result<Option<Core>> {
 		Err(error) if error.is::<NotPaired>() => Ok(None),
 		Err(error) => Err(error),
 	}
+}
+
+pub fn history_paused(core: &Core) -> Result<bool> {
+	Ok(core.settings()?[PAUSED_SETTING].as_bool().unwrap_or(false))
+}
+
+pub fn set_history_paused(core: &Core, paused: bool) -> Result<()> {
+	let mut settings = core.settings()?;
+	if !settings.is_object() {
+		settings = serde_json::json!({});
+	}
+	settings[PAUSED_SETTING] = paused.into();
+	core.set_settings(settings)
 }
 
 pub fn server_from_input(host: &str, port: &str) -> Result<ServerAddress> {
