@@ -93,12 +93,17 @@ fn first_run_second_device_and_restart() -> Result<()> {
 	assert!(!server.address.master_password_set()?);
 
 	let password = "a long master password";
-	let admin = create_password(&server.address, password)?.unwrap();
+	let admin = server.address.create_master_password(password)?.unwrap();
 	let core = Core::open(first.path(), Some(pair_as_admin(&admin)?))?;
 	wait_until_ready(&core)?;
 	// Repeating setup with the same password recovers; a different one reports the conflict.
-	assert!(create_password(&server.address, password)?.is_some());
-	assert!(create_password(&server.address, "someone else's password")?.is_none());
+	assert!(server.address.create_master_password(password)?.is_some());
+	assert!(
+		server
+			.address
+			.create_master_password("someone else's password")?
+			.is_none()
+	);
 
 	let issued = issue_code(admin)?;
 	assert_eq!(issued.lifetime_seconds, 120);
@@ -203,7 +208,7 @@ fn watch(sync: &mut Syncing, wanted: SyncStatus) -> Result<Vec<SyncStatus>> {
 fn pairing_again_after_a_server_reset_keeps_history_and_resumes() -> Result<()> {
 	let mut server = serve()?;
 	let password = "a long master password";
-	let admin = create_password(&server.address, password)?.unwrap();
+	let admin = server.address.create_master_password(password)?.unwrap();
 	let directory = tempfile::tempdir()?;
 	let core = Core::open(directory.path(), Some(pair_as_admin(&admin)?))?;
 	core.capture("before the reset".into())?;
@@ -221,7 +226,7 @@ fn pairing_again_after_a_server_reset_keeps_history_and_resumes() -> Result<()> 
 	watch(&mut sync, SyncStatus::Unauthorized)?;
 	sync.stop()?;
 
-	let admin = create_password(&server.address, password)?.unwrap();
+	let admin = server.address.create_master_password(password)?.unwrap();
 	repair_as_admin(&core, &admin)?;
 	let mut sync = Syncing::after_pairing(&core)?;
 	let seen = watch(&mut sync, SyncStatus::Ready)?;

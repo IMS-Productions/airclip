@@ -2,7 +2,7 @@
 
 ## Client files
 
-- `history.sqlite`: history, deletion tombstones, the upload queue, the sync position, and the private pairing record, including the device token.
+- `history.sqlite`: history, deletion tombstones, the upload queue, the sync position, and the private pairing record, including the device token. A host that uses `Core::open_with_credential`, as the iOS app does, keeps the token itself.
 - `state.json`: user preferences only. Edit it while the app is closed.
 
 A local copy and its queued upload are saved together, as are an incoming change and the sync position. Databases from older versions are migrated on open, after which older versions cannot use them.

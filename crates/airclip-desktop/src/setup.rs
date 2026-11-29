@@ -124,7 +124,8 @@ pub fn new_password<T: Send + 'static>(
 		session::check_new_password(&values[0], &values[1])?;
 		let (server, password, then) = (server.clone(), values[0].clone(), then.clone());
 		Ok(Box::new(move || {
-			session::create_password(&server, &password)?
+			server
+				.create_master_password(&password)?
 				.map(then)
 				.transpose()
 		}) as Job<_>)

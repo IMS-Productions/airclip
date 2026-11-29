@@ -5,7 +5,7 @@ use crate::{
 	clipboard::{self, SystemClipboard},
 	entry_dialogs, history, ui,
 };
-use airclip_core::{ClipboardEvent, Core};
+use airclip_core::{ClipboardEvent, Core, excerpt};
 use anyhow::{Result, bail};
 use live_region::Priority;
 use quiet_list::{QuietList, Select};
@@ -435,7 +435,7 @@ impl HistoryView {
 		let entry = self.0.list.selected_label().unwrap_or_default();
 		let message = format!(
 			"Delete this entry from history on all your devices?\n\n{}",
-			history::excerpt(&entry, EXCERPT_CHARS)
+			excerpt(&entry, EXCERPT_CHARS)
 		);
 		// OK and Cancel rather than Yes and No, so that Escape works.
 		let dialog = MessageDialog::builder(&self.0.frame, &message, "AirClip")

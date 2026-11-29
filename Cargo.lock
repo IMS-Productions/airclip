@@ -115,6 +115,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "airclip-ios"
+version = "0.1.0"
+dependencies = [
+ "airclip-core",
+ "airclip-protocol",
+ "airclip-server",
+ "anyhow",
+ "axum",
+ "axum-server",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "airclip-protocol"
 version = "0.1.0"
 dependencies = [

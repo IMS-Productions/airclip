@@ -1,6 +1,6 @@
 //! How history entries are shown. Nothing here touches the UI.
 
-use airclip_core::Clip;
+use airclip_core::{Clip, excerpt};
 use chrono::{DateTime, Local};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -39,26 +39,6 @@ fn local_time(seconds: u64) -> Option<String> {
 			.format("%-d %b %Y, %H:%M")
 			.to_string(),
 	)
-}
-
-pub fn excerpt(text: &str, limit: usize) -> String {
-	let mut label = String::new();
-	let mut length = 0;
-	for word in text.split_whitespace() {
-		let space = (!label.is_empty()).then_some(' ');
-		for character in space.into_iter().chain(word.chars()) {
-			if length == limit {
-				label.push('…');
-				return label;
-			}
-			label.push(character);
-			length += 1;
-		}
-	}
-	if label.is_empty() {
-		label.push_str("Blank text");
-	}
-	label
 }
 
 #[cfg(test)]

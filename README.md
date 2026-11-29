@@ -67,6 +67,19 @@ There is no Windows installer. If the build cannot find `libclang`, set `LIBCLAN
 
 The desktop client also builds on Linux but does not capture copies. The [CI workflow](.github/workflows/ci.yml) lists the packages it needs, in addition to CMake.
 
+### iOS
+
+The [iOS app](docs/ios.md) sets a device up and browses history. It does not capture or copy. Building it needs an Apple silicon Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+cd ios
+xcodegen generate
+open AirClip.xcodeproj
+```
+
+It accepts only certificates from public authorities; a private CA installed on the phone is not used.
+
 ## Setting up
 
 You need a server with a TLS reverse proxy such as Caddy. Building the server needs Rust and a C compiler for bundled SQLite.
@@ -107,6 +120,7 @@ Double-clicking an entry also shows its contents. **File > Minimize to tray** (C
 
 ## More
 
+- [iOS app](docs/ios.md): screens, VoiceOver behavior, structure
 - [Desktop client](docs/desktop.md): capture, pausing, locked entries, sounds, announcements, pairing again, tray, settings
 - [Server](docs/server.md): deployment, devices, passwords, upgrades, backups
 - [Development](docs/development.md): checks, macOS packaging, test status, headless client

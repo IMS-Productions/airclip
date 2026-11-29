@@ -94,6 +94,8 @@ pub struct Core {
 	sync_active: Arc<std::sync::atomic::AtomicBool>,
 	wake: Arc<tokio::sync::Notify>,
 	clipboard_gate: Arc<Mutex<()>>,
+	/// The device token, when the host stores it instead of the database.
+	held_token: Option<Arc<str>>,
 }
 
 fn create_directory(directory: &Path) -> Result<()> {
@@ -154,7 +156,28 @@ impl Core {
 			sync_active: Arc::new(std::sync::atomic::AtomicBool::new(false)),
 			wake: Arc::new(tokio::sync::Notify::new()),
 			clipboard_gate: Arc::new(Mutex::new(())),
+			held_token: None,
 		})
+	}
+
+	/// For hosts with their own secret storage: the token stays in memory and is never written
+	/// here. A new credential for the same server replaces the saved device and keeps history.
+	pub fn open_with_credential(directory: impl AsRef<Path>, credential: Pairing) -> Result<Self> {
+		let token: Arc<str> = credential.device_token.as_str().into();
+		let record = Pairing {
+			device_token: String::new(),
+			..credential
+		};
+		let mut core = Self::open(directory, Some(record.clone()))?;
+		{
+			let mut local = core.lock()?;
+			if storage::pairing(&local.db)?.server_url != record.server_url {
+				bail!("this history belongs to a different server");
+			}
+			storage::replace_pairing(&mut local.db, &record)?;
+		}
+		core.held_token = Some(token);
+		Ok(core)
 	}
 
 	fn lock(&self) -> Result<MutexGuard<'_, Local>> {
@@ -164,7 +187,11 @@ impl Core {
 	}
 
 	fn pairing(&self) -> Result<Pairing> {
-		storage::pairing(&self.lock()?.db)
+		let mut pairing = storage::pairing(&self.lock()?.db)?;
+		if let Some(token) = &self.held_token {
+			pairing.device_token = token.to_string();
+		}
+		Ok(pairing)
 	}
 	pub fn server_address(&self) -> Result<ServerAddress> {
 		let pairing = self.pairing()?;
@@ -192,6 +219,9 @@ impl Core {
 
 	/// Stop the worker before explicitly pairing again. The existing origin and CA are retained.
 	pub fn repair(&self, code: String, device_name: String) -> Result<()> {
+		if self.held_token.is_some() {
+			bail!("pair again and reopen with the new credential");
+		}
 		let _slot = sync::SyncSlot::acquire(self.sync_active.clone())?;
 		let previous = self.pairing()?;
 		let replacement = pair(
@@ -784,6 +814,27 @@ fn keep_unsent_text(
 		)?;
 	}
 	Ok(Some(recovered))
+}
+
+/// One line of at most `limit` characters, for listing an entry.
+pub fn excerpt(text: &str, limit: usize) -> String {
+	let mut label = String::new();
+	let mut length = 0;
+	for word in text.split_whitespace() {
+		let space = (!label.is_empty()).then_some(' ');
+		for character in space.into_iter().chain(word.chars()) {
+			if length == limit {
+				label.push('…');
+				return label;
+			}
+			label.push(character);
+			length += 1;
+		}
+	}
+	if label.is_empty() {
+		label.push_str("Blank text");
+	}
+	label
 }
 
 fn validate_url(server: &str) -> Result<url::Url> {

@@ -933,3 +933,32 @@ fn discarding_a_rejected_add_keeps_its_lock_and_drops_queued_changes() -> Result
 	assert_eq!(core.unlock_text(recovered, "pw")?, "rejected secret");
 	Ok(())
 }
+
+#[test]
+fn a_held_credential_never_reaches_disk_and_can_be_replaced() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let mut credential = pairing();
+	credential.device_token = "0123456789abcdef".repeat(4);
+	let core = Core::open_with_credential(directory.path(), credential.clone())?;
+	core.capture("kept".into())?;
+	assert_eq!(core.pairing()?.device_token, credential.device_token);
+	assert!(core.repair("123456".into(), "phone".into()).is_err());
+	drop(core);
+	assert!(!on_disk(directory.path(), &credential.device_token)?);
+
+	let mut replacement = pairing();
+	replacement.device_token = "fedcba9876543210".repeat(4);
+	let core = Core::open_with_credential(directory.path(), replacement.clone())?;
+	assert_eq!(core.device_id()?, replacement.device_id);
+	assert_eq!(core.pairing()?.device_token, replacement.device_token);
+	assert_eq!(core.history()?.len(), 1);
+	drop(core);
+	assert!(!on_disk(directory.path(), &replacement.device_token)?);
+
+	let elsewhere = Pairing {
+		server_url: "https://example.com/".into(),
+		..replacement
+	};
+	assert!(Core::open_with_credential(directory.path(), elsewhere).is_err());
+	Ok(())
+}

@@ -154,6 +154,24 @@ impl ServerAddress {
 		)
 	}
 
+	/// Sets the first master password. Returns `None` if someone else set a different one first.
+	pub fn create_master_password(&self, password: &str) -> Result<Option<AdminSession>> {
+		match self.set_master_password(password) {
+			Ok(admin) => Ok(Some(admin)),
+			// A retry after a lost response finds our own password already in place.
+			Err(error) if error.downcast_ref() == Some(&ServerError::AlreadySetUp) => {
+				match self.log_in(password) {
+					Ok(admin) => Ok(Some(admin)),
+					Err(error) if error.downcast_ref() == Some(&ServerError::WrongPassword) => {
+						Ok(None)
+					}
+					Err(error) => Err(error),
+				}
+			}
+			Err(error) => Err(error),
+		}
+	}
+
 	pub fn log_in(&self, password: &str) -> Result<AdminSession> {
 		self.open_session(
 			ADMIN_SESSION_PATH,

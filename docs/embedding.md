@@ -4,7 +4,7 @@
 
 ## Open and sync
 
-1. Call `pair`, then `Core::open(path, Some(pairing))`. Reopen later with `None`.
+1. Call `pair`, then `Core::open(path, Some(pairing))`. Reopen later with `None`. A host with its own secret storage keeps the pairing there and calls `Core::open_with_credential` every time instead, which never writes the token to disk.
 2. Choose `path`: `application_directory()` on Windows and macOS (`AIRCLIP_DATA_DIR` overrides it), a private data directory on Linux, a directory in the app sandbox on mobile.
 3. Call `start_sync()`. `request_stop()` or dropping the handle stops it without waiting. `shutdown()` waits, so call it off the UI thread.
 
@@ -18,7 +18,7 @@
 
 Stop the sync handle first, then restart sync afterwards.
 
-- `Unauthorized`: call `repair(code, device_name)`. History and queued work are kept.
+- `Unauthorized`: call `repair(code, device_name)`. History and queued work are kept. With `open_with_credential`, pair again and reopen with the new pairing.
 - `StreamChanged` (the server database was replaced): call `accept_new_stream()`. History and queued work are kept.
 - Rejected uploads: `rejections()` lists them; use `retry_rejected(id)` or `discard_rejected(id)`. Discarding an add can move its text to a new local-only ID, which is returned.
 

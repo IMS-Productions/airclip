@@ -95,22 +95,6 @@ pub fn pair_as_admin(admin: &AdminSession) -> Result<Pairing> {
 	pair_with_code(admin.server(), &admin.pairing_code()?.code)
 }
 
-/// Returns `None` if someone else configured the server first.
-pub fn create_password(server: &ServerAddress, password: &str) -> Result<Option<AdminSession>> {
-	match server.set_master_password(password) {
-		Ok(admin) => Ok(Some(admin)),
-		// A retry after a lost response finds our own password already in place.
-		Err(error) if error.downcast_ref() == Some(&ServerError::AlreadySetUp) => {
-			match server.log_in(password) {
-				Ok(admin) => Ok(Some(admin)),
-				Err(error) if error.downcast_ref() == Some(&ServerError::WrongPassword) => Ok(None),
-				Err(error) => Err(error),
-			}
-		}
-		Err(error) => Err(error),
-	}
-}
-
 /// Replaces this device's credential on the same server. Sync must be stopped.
 pub fn repair_with_code(core: &Core, code: &str) -> Result<()> {
 	core.repair(code.trim().into(), device_name())
