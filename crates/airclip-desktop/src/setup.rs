@@ -2,7 +2,7 @@
 
 use crate::{
 	form::{self, Field, Form, Invalid, Job, Outcome},
-	session, ui,
+	session, sound, ui,
 };
 use airclip_core::{AdminSession, Core, Pairing, ServerAddress, ServerError};
 use wxdragon::prelude::*;
@@ -185,7 +185,10 @@ fn code_form<T: Send + 'static>(
 		Ok(Box::new(move || redeem(&code)) as Job<_>)
 	});
 	match outcome {
-		Outcome::Submitted(redeemed) => Some(redeemed),
+		Outcome::Submitted(redeemed) => {
+			sound::auth_success();
+			Some(redeemed)
+		}
 		_ => None,
 	}
 }

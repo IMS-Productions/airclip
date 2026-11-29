@@ -17,7 +17,7 @@ use std::{
 	time::{SystemTime, UNIX_EPOCH},
 };
 pub use storage::NotPaired;
-pub use sync::{SyncHandle, SyncStatus};
+pub use sync::{Changes, SyncHandle, SyncStatus};
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -540,31 +540,36 @@ impl Core {
 		Ok(())
 	}
 
-	fn acknowledge(&self, id: Uuid) -> Result<()> {
+	fn acknowledge(&self, id: Uuid) -> Result<Changes> {
 		let mut local = self.lock()?;
 		let tx = local.db.transaction()?;
 		let mutation = outbox_mutation(&tx, id)?;
+		let mut changes = Changes::default();
 		if matches!(mutation.operation, Operation::Delete { .. }) {
+			changes = news(&tx, &mutation.operation)?;
 			apply(&tx, &mutation, None, None)?;
 		}
 		tx.execute("DELETE FROM outbox WHERE id=?", [id.to_string()])?;
-		tx.commit().context("commit upload acknowledgment")
+		tx.commit().context("commit upload acknowledgment")?;
+		Ok(changes)
 	}
 
-	fn receive(&self, change: Change) -> Result<bool> {
+	/// Returns `None` for a change already applied.
+	fn receive(&self, change: Change) -> Result<Option<Changes>> {
 		if !change.mutation.valid() {
 			bail!("incoming text exceeds size limit");
 		}
 		let mut local = self.lock()?;
 		let cursor = storage::cursor(&local.db)?;
 		if change.sequence <= cursor {
-			return Ok(false);
+			return Ok(None);
 		}
 		if cursor.checked_add(1) != Some(change.sequence) {
 			return Err(anyhow::Error::new(SyncError::InvalidCursor)
 				.context(format!("server sequence gap after {cursor}")));
 		}
 		let tx = local.db.transaction()?;
+		let changes = news(&tx, &change.mutation.operation)?;
 		apply(
 			&tx,
 			&change.mutation,
@@ -580,8 +585,24 @@ impl Core {
 			// The change is committed; a failure here is retried at the next open or lock.
 			let _ = storage::scrub(&local.db);
 		}
-		Ok(true)
+		Ok(Some(changes))
 	}
+}
+
+/// What applying `operation` is about to change. Our own additions are stored before they are
+/// uploaded, so their echoes are not new.
+fn news(tx: &Transaction<'_>, operation: &Operation) -> Result<Changes> {
+	let deleted: Option<bool> = tx
+		.query_row(
+			"SELECT deleted FROM history WHERE id=?",
+			[operation.clip_id().to_string()],
+			|row| row.get(0),
+		)
+		.optional()?;
+	Ok(Changes {
+		added: matches!(operation, Operation::Add { .. }) && deleted.is_none(),
+		deleted: matches!(operation, Operation::Delete { .. }) && deleted == Some(false),
+	})
 }
 
 fn content(text: Option<String>, sealed: Option<String>) -> Result<Content> {

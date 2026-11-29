@@ -3,7 +3,7 @@ use crate::{
 	form::{self, Field, Form, Job, Outcome},
 	history_view::{self, HistoryView},
 	session::{self, Connection, IssuedCode, Syncing},
-	setup, speech,
+	setup, sound, speech,
 	task::Task,
 	ui,
 };
@@ -112,6 +112,7 @@ pub fn open(directory: PathBuf) {
 		move |_| {
 			window.refresh_status();
 			window.report_paired_devices();
+			window.play_sync_sounds();
 			window.history.record();
 			window.history.refresh();
 			window.finish_request();
@@ -334,6 +335,9 @@ impl MainWindow {
 		};
 		self.status.set_value(connection.describe());
 		self.offer_pairing(connection.needs_pairing());
+		if connection == Connection::Connected {
+			sound::connected();
+		}
 		if connection.worth_announcing() {
 			speech::announce(connection.describe());
 		}
@@ -385,6 +389,23 @@ impl MainWindow {
 			.unwrap_or_default();
 		if !names.is_empty() {
 			speech::announce_aloud(&format!("New device paired: {}.", names.join(", ")));
+		}
+	}
+
+	/// At most once each per poll, so catching up does not sound once per entry.
+	fn play_sync_sounds(&self) {
+		let changes = self
+			.state
+			.borrow()
+			.sync
+			.as_ref()
+			.map(Syncing::take_changes)
+			.unwrap_or_default();
+		if changes.added {
+			sound::clip_sync();
+		}
+		if changes.deleted {
+			sound::delete();
 		}
 	}
 

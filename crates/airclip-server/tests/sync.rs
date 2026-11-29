@@ -1,6 +1,6 @@
 mod common;
 
-use airclip_core::{ClipboardEvent, Core, Pairing, SyncStatus};
+use airclip_core::{Changes, ClipboardEvent, Core, Pairing, SyncStatus};
 use airclip_protocol::{Mutation, Operation, ServerMessage, SyncError};
 use airclip_server::Store;
 use anyhow::Result;
@@ -954,6 +954,78 @@ async fn connected_devices_hear_of_a_new_pairing_once() -> Result<()> {
 	assert!(first_sync.take_paired_devices().is_empty());
 	assert!(second_sync.take_paired_devices().is_empty());
 	assert!(third_sync.take_paired_devices().is_empty());
+
+	third_sync.shutdown()?;
+	first_sync.shutdown()?;
+	second_sync.shutdown()?;
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn new_and_deleted_entries_are_reported_once_and_own_uploads_are_not() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let store = Arc::new(Store::open(directory.path().join("server.sqlite"))?);
+	let server = TlsServer::start(airclip_server::router(store.clone())).await?;
+	let first_config = paired(&server, &store, "Desktop").await?;
+	let second_config = paired(&server, &store, "Laptop").await?;
+	let third_config = paired(&server, &store, "Tablet").await?;
+	let first = Core::open(directory.path().join("first"), Some(first_config))?;
+	let second = Core::open(directory.path().join("second"), Some(second_config))?;
+	let first_sync = first.start_sync()?;
+	let second_sync = second.start_sync()?;
+	wait(|| first_sync.status() == SyncStatus::Ready && second_sync.status() == SyncStatus::Ready)
+		.await;
+
+	let id = first.capture("from the desktop".into())?.unwrap();
+	let mut heard = Changes::default();
+	wait(|| {
+		heard = second_sync.take_changes();
+		heard != Changes::default()
+	})
+	.await;
+	assert_eq!(
+		heard,
+		Changes {
+			added: true,
+			deleted: false
+		}
+	);
+	wait(|| first.pending_count().unwrap() == 0 && first.cursor().unwrap() == 1).await;
+	assert_eq!(first_sync.take_changes(), Changes::default());
+
+	// The device that asked for the delete hears of it too, once the server has done it.
+	first.delete(id)?;
+	let deleted = Changes {
+		added: false,
+		deleted: true,
+	};
+	for (core, sync) in [(&first, &first_sync), (&second, &second_sync)] {
+		let mut heard = Changes::default();
+		wait(|| {
+			heard = sync.take_changes();
+			heard != Changes::default()
+		})
+		.await;
+		assert_eq!(heard, deleted);
+		wait(|| core.cursor().unwrap() == 2 && core.pending_count().unwrap() == 0).await;
+		assert_eq!(sync.take_changes(), Changes::default());
+	}
+
+	// A first download is all news, so none of it is reported.
+	first.capture("already there".into())?;
+	wait(|| store.latest_sequence().unwrap() == 3).await;
+	let third = Core::open(directory.path().join("third"), Some(third_config))?;
+	let third_sync = third.start_sync()?;
+	wait(|| third_sync.status() == SyncStatus::Ready).await;
+	assert_eq!(third_sync.take_changes(), Changes::default());
+
+	// Whatever arrived while a device was away is reported when it comes back.
+	third_sync.shutdown()?;
+	first.capture("while away".into())?;
+	wait(|| store.latest_sequence().unwrap() == 4).await;
+	let third_sync = third.start_sync()?;
+	wait(|| third_sync.status() == SyncStatus::Ready).await;
+	assert!(third_sync.take_changes().added);
 
 	third_sync.shutdown()?;
 	first_sync.shutdown()?;

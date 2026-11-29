@@ -91,11 +91,36 @@ impl Drop for SyncSlot {
 	}
 }
 
+/// What happened to the history since it was last asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+	/// An entry arrived that this device did not have.
+	pub added: bool,
+	/// The server deleted an entry, whichever device asked.
+	pub deleted: bool,
+}
+
+/// What the worker has to tell its owner.
+#[derive(Default)]
+struct News {
+	paired: Vec<String>,
+	changes: Changes,
+}
+
+impl News {
+	fn record(news: &Mutex<Self>, changes: Changes) {
+		if let Ok(mut news) = news.lock() {
+			news.changes.added |= changes.added;
+			news.changes.deleted |= changes.deleted;
+		}
+	}
+}
+
 pub struct SyncHandle {
 	stop: watch::Sender<bool>,
 	thread: Option<JoinHandle<()>>,
 	status: Arc<Mutex<SyncStatus>>,
-	paired: Arc<Mutex<Vec<String>>>,
+	news: Arc<Mutex<News>>,
 }
 
 impl SyncHandle {
@@ -110,9 +135,17 @@ impl SyncHandle {
 
 	/// Names of devices paired with the server while this one was connected, each returned once.
 	pub fn take_paired_devices(&self) -> Vec<String> {
-		self.paired
+		self.news
 			.lock()
-			.map(|mut paired| std::mem::take(&mut *paired))
+			.map(|mut news| std::mem::take(&mut news.paired))
+			.unwrap_or_default()
+	}
+
+	/// Reports each change once. A device's first download is not reported.
+	pub fn take_changes(&self) -> Changes {
+		self.news
+			.lock()
+			.map(|mut news| std::mem::take(&mut news.changes))
 			.unwrap_or_default()
 	}
 
@@ -145,8 +178,8 @@ impl Core {
 		let status = Arc::new(Mutex::new(SyncStatus::Connecting));
 		slot.status = Some(status.clone());
 		let worker_status = status.clone();
-		let paired = Arc::new(Mutex::new(Vec::new()));
-		let worker_paired = paired.clone();
+		let news = Arc::new(Mutex::new(News::default()));
+		let worker_news = news.clone();
 		let core = self.clone();
 		let (started, startup) = std::sync::mpsc::sync_channel(1);
 		let thread = std::thread::Builder::new()
@@ -166,7 +199,7 @@ impl Core {
 				if started.send(Ok(())).is_err() {
 					return;
 				}
-				runtime.block_on(reconnect(&core, receiver, &worker_status, &worker_paired));
+				runtime.block_on(reconnect(&core, receiver, &worker_status, &worker_news));
 			})
 			.context("start sync worker thread")?;
 		match startup
@@ -177,7 +210,7 @@ impl Core {
 				stop,
 				thread: Some(thread),
 				status,
-				paired,
+				news,
 			}),
 			Err(error) => {
 				let _ = thread.join();
@@ -197,7 +230,7 @@ async fn reconnect(
 	core: &Core,
 	mut stop: watch::Receiver<bool>,
 	status: &Mutex<SyncStatus>,
-	paired: &Mutex<Vec<String>>,
+	news: &Mutex<News>,
 ) {
 	let mut delay = Duration::from_millis(250);
 	loop {
@@ -209,7 +242,7 @@ async fn reconnect(
 		let result = tokio::select! {
 			biased;
 			_ = stop.changed() => break,
-			result = session(core, status, paired, &mut ready_since) => result,
+			result = session(core, status, news, &mut ready_since) => result,
 		};
 		let Some(error) = result.err() else {
 			break;
@@ -325,7 +358,7 @@ fn connection_options(
 async fn session(
 	core: &Core,
 	status: &Mutex<SyncStatus>,
-	paired: &Mutex<Vec<String>>,
+	news: &Mutex<News>,
 	ready_since: &mut Option<Instant>,
 ) -> Result<()> {
 	let pairing = core.pairing().map_err(|error| {
@@ -361,26 +394,23 @@ async fn session(
 		.get(STREAM_HEADER)
 		.and_then(|value| value.to_str().ok());
 	storage::check_stream(&core.lock()?.db, stream)?;
+	let after = core.cursor()?;
 	send(
 		&mut socket,
-		Message::Text(
-			serde_json::to_string(&ClientMessage::Resume {
-				after: core.cursor()?,
-			})?
-			.into(),
-		),
+		Message::Text(serde_json::to_string(&ClientMessage::Resume { after })?.into()),
 	)
 	.await
 	.context("send sync cursor")?;
 	set_status(status, SyncStatus::Replaying);
-	run_connected(core, status, paired, &mut socket, ready_since).await
+	run_connected(core, status, news, &mut socket, after == 0, ready_since).await
 }
 
 async fn run_connected(
 	core: &Core,
 	status: &Mutex<SyncStatus>,
-	paired: &Mutex<Vec<String>>,
+	news: &Mutex<News>,
 	socket: &mut Socket,
+	first_download: bool,
 	ready_since: &mut Option<Instant>,
 ) -> Result<()> {
 	let mut ready = false;
@@ -416,10 +446,13 @@ async fn run_connected(
 				match message.context("sync connection ended")?.context("receive sync frame")? {
 					Message::Text(text) => match serde_json::from_str::<ServerMessage>(&text).context("decode server message")? {
 						ServerMessage::Change { change } => {
-							if core.receive(change).context("commit received history")? { replay_deadline = Instant::now() + RESPONSE_TIMEOUT; }
+							if let Some(changes) = core.receive(change).context("commit received history")? {
+								replay_deadline = Instant::now() + RESPONSE_TIMEOUT;
+								if ready || !first_download { News::record(news, changes); }
+							}
 						},
 						ServerMessage::DevicePaired { device_name } => {
-							if let Ok(mut paired) = paired.lock() { paired.push(device_name); }
+							if let Ok(mut news) = news.lock() { news.paired.push(device_name); }
 						},
 						ServerMessage::Ready { through } => {
 							let cursor = core.cursor()?;
@@ -430,7 +463,7 @@ async fn run_connected(
 						},
 						ServerMessage::Ack { mutation_id } => {
 							if in_flight.map(|(id, _)| id) != Some(mutation_id) { return Err(anyhow::Error::new(SyncError::InvalidRequest).context("unexpected mutation acknowledgment")); }
-							core.acknowledge(mutation_id)?;
+							News::record(news, core.acknowledge(mutation_id)?);
 							in_flight = None;
 						},
 						ServerMessage::Error { code, mutation_id } if code.rejects_mutation() => {
@@ -485,7 +518,7 @@ mod tests {
 			stop,
 			thread: Some(thread),
 			status: status.clone(),
-			paired: Arc::default(),
+			news: Arc::default(),
 		};
 		assert!(handle.shutdown().is_err());
 		assert!(matches!(*status.lock().unwrap(), SyncStatus::Failed { .. }));

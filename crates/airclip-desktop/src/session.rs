@@ -1,7 +1,8 @@
 //! Setup, pairing and sync status logic. Nothing here touches the UI.
 
 use airclip_core::{
-	AdminSession, Core, NotPaired, Pairing, ServerAddress, ServerError, SyncHandle, SyncStatus,
+	AdminSession, Changes, Core, NotPaired, Pairing, ServerAddress, ServerError, SyncHandle,
+	SyncStatus,
 };
 use airclip_protocol::{MAX_DEVICE_NAME_BYTES, MIN_PASSWORD_CHARS, acceptable_new_password};
 use anyhow::{Context, Result, bail};
@@ -165,6 +166,13 @@ impl Syncing {
 		self.handle
 			.as_ref()
 			.map(SyncHandle::take_paired_devices)
+			.unwrap_or_default()
+	}
+
+	pub fn take_changes(&self) -> Changes {
+		self.handle
+			.as_ref()
+			.map(SyncHandle::take_changes)
 			.unwrap_or_default()
 	}
 

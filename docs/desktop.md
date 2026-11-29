@@ -42,6 +42,17 @@ Announcements go straight to the screen reader (through [prism](https://github.c
 
 If the server revokes this device or is reset, sync stops and **Server > Pair again** becomes available. It uses the saved server address, with the master password or a one-time code. History on this device is kept, and changes not yet uploaded are sent. Entries already uploaded before a reset are not sent again.
 
+## Sounds
+
+| Sound | When |
+| --- | --- |
+| Authenticated | A one-time code you entered paired this device |
+| Connected | The status becomes "Connected and synced", including after a reconnect |
+| New entry | An entry this device did not have arrives from the server |
+| Deleted | The server deletes an entry, whether this device or another asked |
+
+Several entries arriving together share one sound. A device's first download makes none. The sounds are part of the executable and play on the default output.
+
 ## Tray
 
 **File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) hides AirClip while it keeps capturing and syncing. Bring it back from the tray or menu bar icon, whose menu also has Exit. On macOS the Dock icon works too. Closing the window quits.
