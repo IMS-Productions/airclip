@@ -2,6 +2,7 @@
 
 #[cfg(not(target_os = "macos"))]
 use wx_utils::tray::Visibility;
+#[cfg(not(target_os = "macos"))]
 use wxdragon::prelude::*;
 
 #[cfg(not(target_os = "macos"))]

@@ -4,6 +4,8 @@ use airclip_protocol::MAX_TEXT_BYTES;
 
 /// What the clipboard holds, as far as history is concerned.
 #[derive(Clone)]
+// Not every platform's clipboard code can report every variant.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Content {
 	Text(String),
 	/// Not text, or marked as private by the program that put it there.
