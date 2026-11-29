@@ -1,0 +1,46 @@
+# Desktop client
+
+The binary is `airclip`. It saves the server origin, the device credential, and the optional private CA, not the master password.
+
+The history list shows entries newest first: the name if there is one, the first 120 characters, when the entry was added, and on which device.
+
+## What gets captured
+
+On Windows and macOS, text you copy while AirClip runs is added to history and synced. Linux builds do not capture.
+
+AirClip skips:
+
+- whatever was on the clipboard before it started
+- text over 1 MiB, which it announces
+- its own pairing codes and text from locked entries
+- copies marked private: `ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`, or a zero `CanIncludeInClipboardHistory` or `CanUploadToCloudClipboard` on Windows; the nspasteboard.org concealed, transient, and auto-generated types on macOS
+
+Many programs set no mark, so choose **Clipboard > Pause history** before copying a secret from one of them. Pause lasts until you turn it off, including across restarts, and copies made while paused are never added later. The clipboard is checked every 200 ms, so a copy replaced faster than that is missed.
+
+Deleting an entry removes it from history, but the server's log keeps its text: readable, or encrypted if the entry was locked.
+
+## Locked entries
+
+Locking does not delete the entry. It stays in history, encrypted, on the server and every device, including devices you pair later. Only the readable text is erased.
+
+Locking asks for a password of at least 8 characters, twice. The text is encrypted on your device (Argon2id and XChaCha20-Poly1305). A device that is offline keeps the readable text until it next connects.
+
+Copying or showing a locked entry asks for the password. The entry stays locked, and the copy is marked private on Windows and macOS.
+
+- A forgotten password cannot be recovered, and a lock cannot be removed. To change the password, copy the text out, delete the entry, and save it again.
+- Names, times, and device names are not encrypted.
+- Erasing the readable text covers AirClip's databases, not backups, clipboards, other programs, other entries with the same text, or blocks an SSD has not reclaimed.
+- Anyone with a copy of a database can guess passwords offline, so choose a strong one.
+
+## Tray
+
+**File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) hides AirClip while it keeps capturing and syncing. Bring it back from the tray or menu bar icon, whose menu also has Exit. On macOS the Dock icon works too. Closing the window quits.
+
+## Settings
+
+- `AIRCLIP_CA_FILE`: the PEM file of a private CA. Set it before the first launch; it is saved with the pairing.
+- `AIRCLIP_DATA_DIR`: where the client keeps its data. On Linux the default is `$XDG_DATA_HOME/airclip`, or `~/.local/share/airclip`.
+
+## Limits
+
+The desktop client cannot re-pair a revoked device, recover from a replaced server database, or show rejected uploads.
