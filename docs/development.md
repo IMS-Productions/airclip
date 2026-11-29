@@ -1,6 +1,6 @@
 # Development
 
-The workspace has four crates: `airclip-protocol` (wire types and limits), `airclip-server`, `airclip-core` (the client library), and `airclip-desktop`.
+The workspace has five crates: `airclip-protocol` (wire types and limits), `airclip-server`, `airclip-core` (the client library), `airclip-desktop`, and `xtask` (packaging).
 
 ```sh
 cargo fmt --all -- --check
@@ -14,6 +14,26 @@ CI does not run on pushes or pull requests. Start it from the repository's Actio
 ```sh
 gh workflow run Rust --ref main
 ```
+
+## macOS app
+
+On a Mac, this builds `target/release/AirClip.app` for the Mac's own architecture:
+
+```sh
+cargo xtask bundle
+```
+
+The app is signed ad hoc, which is enough to run it on the Mac that built it. Set `MACOS_SIGN_IDENTITY` to sign with a Developer ID certificate instead.
+
+To build a notarized disk image, `target/release/AirClip-<version>-<arch>.dmg`:
+
+```sh
+cargo xtask release
+```
+
+It needs `MACOS_SIGN_IDENTITY` (a Developer ID Application certificate's name, or its hash if the name is ambiguous) and an App Store Connect API key: `APPSTORE_API_KEY_BASE64` (the `.p8` file, base64-encoded), `APPSTORE_API_KEY_ID`, and `APPSTORE_API_ISSUER_ID`. Never commit these.
+
+`cargo xtask` also reads them from a `.env` file at the repository root, which Git ignores. Write one `NAME=value` per line, without quotes. There, `APPSTORE_API_KEY_PATH` can give the full path to the `.p8` file in place of `APPSTORE_API_KEY_BASE64`. Variables already set in your shell win. With `MACOS_SIGN_IDENTITY` in `.env`, `bundle` signs with Developer ID too.
 
 ## Status
 

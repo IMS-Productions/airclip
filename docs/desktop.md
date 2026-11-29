@@ -1,6 +1,6 @@
 # Desktop client
 
-The binary is `airclip`. It saves the server origin, the device credential, and the optional private CA, not the master password.
+The binary is `airclip`. On macOS you can also [build it as an app](development.md#macos-app). It saves the server origin, the device credential, and the optional private CA, not the master password.
 
 The history list shows entries newest first: the name if there is one, the first 120 characters, when the entry was added, and on which device.
 
@@ -38,7 +38,7 @@ Copying or showing a locked entry asks for the password. The entry stays locked,
 
 ## Settings
 
-- `AIRCLIP_CA_FILE`: the PEM file of a private CA. Set it before the first launch; it is saved with the pairing.
+- `AIRCLIP_CA_FILE`: the PEM file of a private CA. Set it before the first launch; it is saved with the pairing. Apps opened from Finder do not see your shell's variables, so make that first launch from a terminal: `AirClip.app/Contents/MacOS/airclip`.
 - `AIRCLIP_DATA_DIR`: where the client keeps its data. On Linux the default is `$XDG_DATA_HOME/airclip`, or `~/.local/share/airclip`.
 
 ## Limits
