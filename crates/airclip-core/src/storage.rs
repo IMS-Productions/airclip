@@ -79,6 +79,17 @@ pub(crate) fn initialize(
 	if !has_column(&tx, "outbox", "kind")? {
 		add_outbox_columns(&tx)?;
 	}
+	for (column, definition) in [
+		("name", "name TEXT"),
+		("sealed", "sealed TEXT"),
+		("added_at", "added_at INTEGER"),
+		("device", "device TEXT"),
+	] {
+		if !has_column(&tx, "history", column)? {
+			tx.execute_batch(&format!("ALTER TABLE history ADD COLUMN {definition};"))?;
+		}
+	}
+	tx.execute_batch("CREATE TABLE IF NOT EXISTS scrub(id INTEGER PRIMARY KEY CHECK(id=1));")?;
 	if !has_column(&tx, "sync_state", "stream")? {
 		tx.execute_batch("ALTER TABLE sync_state ADD COLUMN stream TEXT;")?;
 	}
@@ -150,6 +161,22 @@ pub(crate) fn initialize(
 		preferences
 	};
 	Ok(preferences)
+}
+
+/// Removes replaced plaintext from free pages and the write-ahead log. A failure leaves the
+/// request in place for the next open or lock.
+pub(crate) fn scrub(db: &Connection) -> Result<()> {
+	let pending: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM scrub)", [], |row| row.get(0))?;
+	if !pending {
+		return Ok(());
+	}
+	db.execute_batch("VACUUM; DELETE FROM scrub;")?;
+	let busy: bool = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+	if busy {
+		db.execute("INSERT OR IGNORE INTO scrub VALUES(1)", [])?;
+		bail!("the database is in use");
+	}
+	Ok(())
 }
 
 pub(crate) fn pairing(db: &Connection) -> Result<Pairing> {

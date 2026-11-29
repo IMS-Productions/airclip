@@ -32,7 +32,7 @@ pub enum Observed {
 pub struct Capture {
 	seen: Option<u64>,
 	paused: bool,
-	ignored: Option<String>,
+	ignored: Vec<String>,
 }
 
 impl Capture {
@@ -41,7 +41,7 @@ impl Capture {
 		Self {
 			seen: current,
 			paused,
-			ignored: None,
+			ignored: Vec::new(),
 		}
 	}
 
@@ -53,9 +53,13 @@ impl Capture {
 		self.paused = paused;
 	}
 
-	/// Keeps a secret AirClip itself showed, such as a pairing code, out of history.
-	pub fn ignore(&mut self, text: String) {
-		self.ignored = Some(text);
+	/// Keeps a secret AirClip itself showed, such as a pairing code or a locked entry, out of
+	/// history.
+	pub fn ignore(&mut self, text: &str) {
+		let text = text.trim();
+		if !self.ignored.iter().any(|ignored| ignored == text) {
+			self.ignored.push(text.into());
+		}
 	}
 
 	pub fn accept(&mut self, revision: u64) {
@@ -83,8 +87,9 @@ impl Capture {
 		if source.revision() != Some(revision) {
 			return Observed::Nothing;
 		}
-		let wanted =
-			text.filter(|text| !text.is_empty() && self.ignored.as_deref() != Some(text.trim()));
+		let wanted = text.filter(|text| {
+			!text.is_empty() && !self.ignored.iter().any(|ignored| ignored == text.trim())
+		});
 		match wanted {
 			Some(text) if text.len() <= MAX_TEXT_BYTES => Observed::Copy { text, revision },
 			oversized => {

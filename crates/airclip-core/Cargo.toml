@@ -17,6 +17,9 @@ futures-util.workspace = true
 tokio-tungstenite.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 tempfile = "3"
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+hex = "0.4"
 url = "2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1"

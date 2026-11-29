@@ -4,6 +4,7 @@ mod background;
 mod capture;
 mod clipboard;
 mod code_dialog;
+mod entry_dialogs;
 mod form;
 mod history;
 mod history_view;

@@ -1,5 +1,7 @@
 use crate::capture::Content;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+use objc2_foundation::NSString;
+use wxdragon::prelude::Frame;
 
 pub const SUPPORTED: bool = true;
 
@@ -12,6 +14,19 @@ const PRIVATE_TYPES: [&str; 3] = [
 
 pub fn revision() -> Option<u64> {
 	u64::try_from(NSPasteboard::generalPasteboard().changeCount()).ok()
+}
+
+/// Writes text marked as concealed, so clipboard histories leave it alone.
+pub fn set_private(_owner: &Frame, text: &str) -> bool {
+	let pasteboard = NSPasteboard::generalPasteboard();
+	pasteboard.clearContents();
+	// SAFETY: a constant AppKit defines for the life of the process.
+	let string_type = unsafe { NSPasteboardTypeString };
+	// The mark goes on first, so the text is never readable without it.
+	pasteboard.setString_forType(
+		&NSString::from_str(""),
+		&NSString::from_str(PRIVATE_TYPES[0]),
+	) && pasteboard.setString_forType(&NSString::from_str(text), string_type)
 }
 
 pub fn content() -> Content {

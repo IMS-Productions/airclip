@@ -245,10 +245,7 @@ async fn concurrent_write_across_replay_boundary_has_no_gap() -> Result<()> {
 			&writer_id,
 			&Mutation {
 				id: Uuid::new_v4(),
-				operation: Operation::Add {
-					clip_id: Uuid::new_v4(),
-					text: format!("replay {index}"),
-				},
+				operation: Operation::add(Uuid::new_v4(), format!("replay {index}")),
 			},
 		)?;
 	}
@@ -282,7 +279,10 @@ async fn concurrent_write_across_replay_boundary_has_no_gap() -> Result<()> {
 	wait(|| replay.cursor().unwrap() == 302 && replay.pending_count().unwrap() == 0).await;
 	assert_eq!(replay_sync.status(), SyncStatus::Ready);
 	assert_eq!(replay.history()?.len(), 302);
-	assert_eq!(replay.history()?[0].text, "queued until Ready");
+	assert_eq!(
+		replay.history()?[0].content.text(),
+		Some("queued until Ready")
+	);
 	wait(|| writer.pending_count().unwrap() == 0).await;
 	sync.shutdown()?;
 	replay_sync.shutdown()?;
@@ -303,10 +303,7 @@ async fn permanent_rejection_survives_restart_without_blocking_valid_uploads() -
 		&config.device_id.to_string(),
 		&Mutation {
 			id: Uuid::new_v4(),
-			operation: Operation::Add {
-				clip_id: conflicting_id,
-				text: "already registered".into(),
-			},
+			operation: Operation::add(conflicting_id, "already registered"),
 		},
 	)?;
 	let sync = core.start_sync()?;
@@ -328,7 +325,8 @@ async fn permanent_rejection_survives_restart_without_blocking_valid_uploads() -
 	assert!(
 		core.history()?
 			.iter()
-			.any(|clip| clip.id == conflicting_id && clip.text == "already registered")
+			.any(|clip| clip.id == conflicting_id
+				&& clip.content.text() == Some("already registered"))
 	);
 	let sync = core.start_sync()?;
 	core.capture("still progresses after restart".into())?;
@@ -341,7 +339,7 @@ async fn permanent_rejection_survives_restart_without_blocking_valid_uploads() -
 	assert!(
 		core.history()?
 			.iter()
-			.any(|clip| clip.id == recovered && clip.text == "local recovery copy")
+			.any(|clip| clip.id == recovered && clip.content.text() == Some("local recovery copy"))
 	);
 	sync.shutdown()?;
 	Ok(())
@@ -592,10 +590,7 @@ async fn rejected_delete_recovers_text_and_does_not_block_a_valid_upload() -> Re
 		&config.device_id.to_string(),
 		&Mutation {
 			id: deletion.id,
-			operation: Operation::Add {
-				clip_id: Uuid::new_v4(),
-				text: "previous mutation with this ID".into(),
-			},
+			operation: Operation::add(Uuid::new_v4(), "previous mutation with this ID"),
 		},
 	)?;
 	let sync = core.start_sync()?;
@@ -609,7 +604,8 @@ async fn rejected_delete_recovers_text_and_does_not_block_a_valid_upload() -> Re
 	assert!(
 		core.history()?
 			.iter()
-			.any(|clip| clip.id == clip_id && clip.text == "recover rejected deletion")
+			.any(|clip| clip.id == clip_id
+				&& clip.content.text() == Some("recover rejected deletion"))
 	);
 	assert!(store.changes(0)?.iter().any(|change| matches!(change.mutation.operation, Operation::Add { clip_id, .. } if clip_id == valid_id)));
 	assert!(
@@ -627,7 +623,8 @@ async fn rejected_delete_recovers_text_and_does_not_block_a_valid_upload() -> Re
 	assert!(
 		core.history()?
 			.iter()
-			.any(|clip| clip.id == clip_id && clip.text == "recover rejected deletion")
+			.any(|clip| clip.id == clip_id
+				&& clip.content.text() == Some("recover rejected deletion"))
 	);
 	Ok(())
 }
@@ -672,11 +669,9 @@ async fn duplicate_changes_do_not_extend_a_replay_that_never_reaches_ready() -> 
 			sequence: 1,
 			mutation: Mutation {
 				id: Uuid::new_v4(),
-				operation: Operation::Add {
-					clip_id: Uuid::new_v4(),
-					text: "replayed once".into(),
-				},
+				operation: Operation::add(Uuid::new_v4(), "replayed once"),
 			},
+			device: None,
 		},
 		uploads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
 	};
@@ -803,10 +798,7 @@ async fn a_replaced_database_is_refused_until_explicitly_accepted() -> Result<()
 			&writer,
 			&Mutation {
 				id: Uuid::new_v4(),
-				operation: Operation::Add {
-					clip_id: Uuid::new_v4(),
-					text: text.into(),
-				},
+				operation: Operation::add(Uuid::new_v4(), text),
 			},
 		)?;
 	}
@@ -827,7 +819,11 @@ async fn a_replaced_database_is_refused_until_explicitly_accepted() -> Result<()
 	assert!(core.accept_new_stream().is_err());
 	wait(|| core.cursor().unwrap() == 4 && core.pending_count().unwrap() == 0).await;
 	assert_eq!(sync.status(), SyncStatus::Ready);
-	let texts: Vec<_> = core.history()?.into_iter().map(|clip| clip.text).collect();
+	let texts: Vec<_> = core
+		.history()?
+		.into_iter()
+		.map(|clip| clip.content.text().unwrap().to_owned())
+		.collect();
 	assert_eq!(
 		texts,
 		[
@@ -839,5 +835,83 @@ async fn a_replaced_database_is_refused_until_explicitly_accepted() -> Result<()
 		]
 	);
 	sync.shutdown()?;
+	Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn names_devices_and_locks_reach_another_device() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let store = Arc::new(Store::open(directory.path().join("server.sqlite"))?);
+	let server = TlsServer::start(airclip_server::router(store.clone())).await?;
+	let first_config = paired(&server, &store, "Desktop").await?;
+	let second_config = paired(&server, &store, "Laptop").await?;
+	let second_path = directory.path().join("second");
+	let first = Core::open(directory.path().join("first"), Some(first_config))?;
+	let second = Core::open(&second_path, Some(second_config))?;
+	let first_sync = first.start_sync()?;
+	let second_sync = second.start_sync()?;
+	let id = first
+		.capture("correct-horse-battery-staple".into())?
+		.unwrap();
+	first.rename(id, "Door code")?;
+	wait(|| {
+		second.history().unwrap().first().is_some_and(|clip| {
+			clip.name.as_deref() == Some("Door code")
+				&& clip.device.as_deref() == Some("Desktop")
+				&& clip.added_at.is_some()
+		})
+	})
+	.await;
+	first.lock_entry(id, "pw")?;
+	wait(|| second.history().unwrap()[0].content.text().is_none()).await;
+	assert_eq!(
+		second.unlock_text(id, "pw")?,
+		"correct-horse-battery-staple"
+	);
+	for entry in std::fs::read_dir(&second_path)? {
+		let file = entry?.path();
+		if file
+			.file_name()
+			.is_some_and(|name| name == "history.sqlite" || name == "history.sqlite-wal")
+		{
+			assert!(
+				!std::fs::read(&file)?
+					.windows(13)
+					.any(|window| window == b"correct-horse"),
+				"{file:?} still holds the plaintext"
+			);
+		}
+	}
+
+	// The server keeps the entry, and only in its sealed form.
+	let mut additions = 0;
+	for change in store.changes(0)? {
+		if let Operation::Add {
+			clip_id, content, ..
+		} = change.mutation.operation
+		{
+			assert_eq!(clip_id, id);
+			assert!(content.text().is_none());
+			additions += 1;
+		}
+	}
+	assert_eq!(additions, 1);
+
+	// A device paired after the lock still receives the entry and can open it.
+	let third_config = paired(&server, &store, "Tablet").await?;
+	let third = Core::open(directory.path().join("third"), Some(third_config))?;
+	let third_sync = third.start_sync()?;
+	wait(|| {
+		third.history().unwrap().first().is_some_and(|clip| {
+			clip.id == id
+				&& clip.content.text().is_none()
+				&& clip.name.as_deref() == Some("Door code")
+		})
+	})
+	.await;
+	assert_eq!(third.unlock_text(id, "pw")?, "correct-horse-battery-staple");
+	third_sync.shutdown()?;
+	first_sync.shutdown()?;
+	second_sync.shutdown()?;
 	Ok(())
 }

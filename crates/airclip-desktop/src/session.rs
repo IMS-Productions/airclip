@@ -3,7 +3,7 @@
 use airclip_core::{
 	AdminSession, Core, NotPaired, Pairing, ServerAddress, ServerError, SyncStatus,
 };
-use airclip_protocol::{MIN_PASSWORD_CHARS, acceptable_new_password};
+use airclip_protocol::{MAX_DEVICE_NAME_BYTES, MIN_PASSWORD_CHARS, acceptable_new_password};
 use anyhow::{Context, Result, bail};
 use std::{
 	path::{Path, PathBuf},
@@ -11,7 +11,6 @@ use std::{
 };
 
 const CA_FILE_VARIABLE: &str = "AIRCLIP_CA_FILE";
-const MAX_DEVICE_NAME_BYTES: usize = 128;
 const PAUSED_SETTING: &str = "history_paused";
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -79,6 +78,7 @@ fn device_name() -> String {
 		.find_map(|variable| std::env::var(variable).ok())
 		.filter(|name| !name.trim().is_empty())
 		.unwrap_or_else(|| "AirClip desktop".into());
+	name.retain(|character| !character.is_control());
 	while name.len() > MAX_DEVICE_NAME_BYTES {
 		name.pop();
 	}

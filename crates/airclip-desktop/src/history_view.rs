@@ -3,7 +3,7 @@
 use crate::{
 	capture::{Capture, Observed},
 	clipboard::{self, SystemClipboard},
-	history, ui,
+	entry_dialogs, history, ui,
 };
 use airclip_core::{ClipboardEvent, Core};
 use anyhow::{Result, bail};
@@ -11,6 +11,7 @@ use live_region::Priority;
 use quiet_list::{QuietList, Select};
 use std::{
 	cell::{Cell, RefCell},
+	collections::HashMap,
 	rc::Rc,
 };
 use uuid::Uuid;
@@ -22,16 +23,41 @@ const EMPTY_ROW: &str = "No history entries";
 /// Enough of an entry to recognise it in the delete confirmation.
 const EXCERPT_CHARS: usize = 60;
 const ID_COPY: Id = ID_HIGHEST + 20;
-const ID_DELETE: Id = ID_HIGHEST + 21;
+const ID_VIEW: Id = ID_HIGHEST + 21;
+const ID_RENAME: Id = ID_HIGHEST + 22;
+const ID_LOCK: Id = ID_HIGHEST + 23;
+const ID_DELETE: Id = ID_HIGHEST + 24;
+const COMMANDS: [Id; 5] = [ID_COPY, ID_VIEW, ID_RENAME, ID_LOCK, ID_DELETE];
 const KEY_C: i32 = 'C' as i32;
+
+/// The entry commands, for the menu bar and the context menu.
+///
+/// Keys in parentheses are handled by the list: as menu accelerators they would also act while
+/// another control has focus.
+pub fn append_commands(menu: &Menu) {
+	for (id, label) in [
+		(ID_COPY, "&Copy (Enter)"),
+		(ID_VIEW, "&Show contents (Shift+Enter)"),
+		(ID_RENAME, "&Rename...\tF2"),
+		(ID_LOCK, "&Lock entry...\tCtrl+L"),
+		(ID_DELETE, "&Delete (Del)"),
+	] {
+		menu.append(id, label, "", ItemKind::Normal);
+	}
+}
+
+/// What the commands need to know about a listed entry.
+struct Entry {
+	name: Option<String>,
+	locked: bool,
+}
 
 struct Inner {
 	frame: Frame,
 	list: QuietList<Uuid>,
-	copy: Button,
-	delete: Button,
 	announcer: StaticText,
 	core: RefCell<Option<Core>>,
+	entries: RefCell<HashMap<Uuid, Entry>>,
 	/// The core revision the list shows.
 	revision: Cell<Option<u64>>,
 	capture: RefCell<Capture>,
@@ -52,25 +78,17 @@ impl HistoryView {
 		);
 		let list = QuietList::new(panel, NAME);
 		layout.add(&list, 1, SizerFlag::All | SizerFlag::Expand, 6);
-		let buttons = BoxSizer::builder(Orientation::Horizontal).build();
-		let copy = Button::builder(panel).with_label("&Copy").build();
-		let delete = Button::builder(panel).with_label("&Delete").build();
-		ui::add(&buttons, &copy);
-		ui::add(&buttons, &delete);
-		layout.add_sizer(&buttons, 0, SizerFlag::All, 0);
 
 		let view = Self(Rc::new(Inner {
 			frame,
 			list,
-			copy,
-			delete,
 			announcer,
 			core: RefCell::new(None),
+			entries: RefCell::default(),
 			revision: Cell::new(None),
 			capture: RefCell::new(Capture::new(None, false)),
 			unsaved: Cell::new(None),
 		}));
-		view.enable_buttons();
 		view.bind();
 		view
 	}
@@ -88,26 +106,29 @@ impl HistoryView {
 	fn bind(&self) {
 		self.0
 			.list
-			.on_selection_changed(self.handler(Self::enable_buttons));
+			.on_selection_changed(self.handler(Self::enable_commands));
 		self.0.list.on_activate(self.handler(Self::copy_selected));
 		self.0
 			.list
 			.on_context_menu(self.handler(Self::show_context_menu));
-		let copy = self.handler(Self::copy_selected);
-		self.0.copy.on_click(move |_| copy());
-		let delete = self.handler(Self::delete_selected);
-		self.0.delete.on_click(move |_| delete());
 
 		let weak = Rc::downgrade(&self.0);
 		self.0.list.on_key_down(move |event| {
 			let (Some(inner), WindowEventData::Keyboard(key)) = (weak.upgrade(), event) else {
 				return false;
 			};
-			if key.alt_down() || key.shift_down() {
+			if key.alt_down() {
 				return false;
 			}
 			let view = Self(inner);
 			let code = key.get_key_code().unwrap_or(0);
+			if key.shift_down() {
+				let show = !key.control_down() && matches!(code, WXK_RETURN | WXK_NUMPAD_ENTER);
+				if show {
+					view.show_selected();
+				}
+				return show;
+			}
 			// The key labelled Delete on a Mac keyboard is wxWidgets' Backspace.
 			if cfg!(target_os = "macos") && code == WXK_BACK {
 				view.delete_selected();
@@ -139,8 +160,8 @@ impl HistoryView {
 		self.0.capture.borrow_mut().set_paused(paused);
 	}
 
-	/// Keeps a secret AirClip itself shows out of history, however it gets copied.
-	pub fn ignore(&self, text: String) {
+	/// Keeps a secret AirClip itself handled out of history, however it gets copied.
+	pub fn ignore(&self, text: &str) {
 		self.0.capture.borrow_mut().ignore(text);
 	}
 
@@ -200,16 +221,31 @@ impl HistoryView {
 		}
 		// Recorded before reading, so a failure is reported once rather than on every poll.
 		self.0.revision.set(Some(revision));
-		let mut rows: Vec<_> = core
-			.history()?
-			.into_iter()
-			.map(|clip| (clip.id, history::label(&clip.text)))
+		let clips = core.history()?;
+		let mut rows: Vec<_> = clips
+			.iter()
+			.map(|clip| (clip.id, history::label(clip)))
 			.collect();
+		self.0.entries.replace(
+			clips
+				.into_iter()
+				.map(|clip| {
+					let locked = clip.content.text().is_none();
+					(
+						clip.id,
+						Entry {
+							name: clip.name,
+							locked,
+						},
+					)
+				})
+				.collect(),
+		);
 		if rows.is_empty() {
 			rows.push((Uuid::nil(), EMPTY_ROW.into()));
 		}
 		self.0.list.update_labelled(rows, Select::Keep);
-		self.enable_buttons();
+		self.enable_commands();
 		Ok(())
 	}
 
@@ -217,10 +253,35 @@ impl HistoryView {
 		self.0.list.selected().filter(|id| !id.is_nil())
 	}
 
-	/// Handles the context menu's commands; other IDs are ignored.
+	fn locked(&self, id: Uuid) -> bool {
+		self.0
+			.entries
+			.borrow()
+			.get(&id)
+			.is_some_and(|entry| entry.locked)
+	}
+
+	/// Whether a command applies to the selected entry.
+	fn applies(&self, command: Id) -> bool {
+		self.selected_entry()
+			.is_some_and(|id| command != ID_LOCK || !self.locked(id))
+	}
+
+	pub fn enable_commands(&self) {
+		if let Some(bar) = self.0.frame.get_menu_bar() {
+			for command in COMMANDS {
+				bar.enable_item(command, self.applies(command));
+			}
+		}
+	}
+
+	/// Handles the entry commands; other IDs are ignored.
 	pub fn on_menu(&self, id: Id) {
 		match id {
 			ID_COPY => self.copy_selected(),
+			ID_VIEW => self.show_selected(),
+			ID_RENAME => self.rename_selected(),
+			ID_LOCK => self.lock_selected(),
 			ID_DELETE => self.delete_selected(),
 			_ => {}
 		}
@@ -231,19 +292,11 @@ impl HistoryView {
 			return;
 		}
 		let mut menu = Menu::builder().build();
-		menu.append(ID_COPY, "&Copy	Enter", "", ItemKind::Normal);
-		menu.append(ID_DELETE, "&Delete	Del", "", ItemKind::Normal);
-		self.0.list.popup_menu(&mut menu);
-	}
-
-	fn enable_buttons(&self) {
-		let selected = self.selected_entry().is_some();
-		// Disabling the focused button would send focus somewhere arbitrary.
-		if !selected && (self.0.copy.has_focus() || self.0.delete.has_focus()) {
-			self.focus();
+		append_commands(&menu);
+		for command in COMMANDS {
+			menu.enable_item(command, self.applies(command));
 		}
-		self.0.copy.enable(selected);
-		self.0.delete.enable(selected);
+		self.0.list.popup_menu(&mut menu);
 	}
 
 	pub fn announce(&self, message: &str) {
@@ -256,20 +309,45 @@ impl HistoryView {
 		self.focus();
 	}
 
+	/// The selected entry's text, asking for its password if it is locked.
+	fn read(&self, core: &Core, id: Uuid) -> Option<String> {
+		if self.locked(id) {
+			let text = entry_dialogs::ask_password(&self.0.frame, core, id);
+			self.focus();
+			return text;
+		}
+		match core.unlock_text(id, "") {
+			Ok(text) => Some(text),
+			Err(error) => {
+				self.fail(&format!("Could not read the entry. {error:#}"));
+				None
+			}
+		}
+	}
+
 	fn copy_selected(&self) {
 		let (Some(core), Some(id)) = (self.core(), self.selected_entry()) else {
 			return;
 		};
+		let secret = self.locked(id);
+		let Some(text) = self.read(&core, id) else {
+			return;
+		};
 		// Anything copied since the last poll is saved before it is overwritten.
 		self.record();
+		if secret {
+			self.ignore(&text);
+		}
 		let mut written = None;
-		let copied = core.copy_to(id, |text, _marker| {
-			let clipboard = Clipboard::get();
-			if !clipboard.set_text(text) {
+		let copied = core.copy_text(&text, |text, _marker| {
+			let stored = if secret {
+				clipboard::set_private(&self.0.frame, text)
+			} else {
+				clipboard::set(text)
+			};
+			if !stored {
 				bail!("the clipboard is in use by another program");
 			}
-			// Keeps the text available after AirClip closes.
-			clipboard.flush();
 			written = clipboard::revision();
 			Ok(written)
 		});
@@ -283,15 +361,69 @@ impl HistoryView {
 		}
 	}
 
+	fn show_selected(&self) {
+		let (Some(core), Some(id)) = (self.core(), self.selected_entry()) else {
+			return;
+		};
+		let secret = self.locked(id);
+		let Some(text) = self.read(&core, id) else {
+			return;
+		};
+		if secret {
+			self.ignore(&text);
+		}
+		entry_dialogs::show_contents(&self.0.frame, &text);
+		self.focus();
+	}
+
+	fn rename_selected(&self) {
+		let (Some(core), Some(id)) = (self.core(), self.selected_entry()) else {
+			return;
+		};
+		let name = self
+			.0
+			.entries
+			.borrow()
+			.get(&id)
+			.and_then(|entry| entry.name.clone())
+			.unwrap_or_default();
+		let renamed = entry_dialogs::rename(&self.0.frame, &core, id, &name);
+		self.refresh();
+		self.focus();
+		match renamed {
+			Some(name) if name.is_empty() => self.announce("Name removed."),
+			Some(name) => self.announce(&format!("Renamed to {name}.")),
+			None => {}
+		}
+	}
+
+	fn lock_selected(&self) {
+		let (Some(core), Some(id)) = (self.core(), self.selected_entry()) else {
+			return;
+		};
+		if self.locked(id) {
+			return;
+		}
+		let text = core.unlock_text(id, "").ok();
+		let locked = entry_dialogs::lock(&self.0.frame, &core, id);
+		self.refresh();
+		self.focus();
+		if locked {
+			// The same text may still be on its way back to the clipboard.
+			if let Some(text) = text {
+				self.ignore(&text);
+			}
+			self.announce("Entry locked.");
+		}
+	}
+
 	fn delete_selected(&self) {
 		let (Some(core), Some(id)) = (self.core(), self.selected_entry()) else {
 			return;
 		};
 		let entry = self.0.list.selected_label().unwrap_or_default();
 		let message = format!(
-			"Delete this entry from history on all your devices?
-
-{}",
+			"Delete this entry from history on all your devices?\n\n{}",
 			history::excerpt(&entry, EXCERPT_CHARS)
 		);
 		// OK and Cancel rather than Yes and No, so that Escape works.
@@ -307,8 +439,7 @@ impl HistoryView {
 		if dialog.show_modal() != ID_OK {
 			return self.focus();
 		}
-		let deleted = core.delete(id);
-		match deleted {
+		match core.delete(id) {
 			Ok(()) => {
 				self.refresh();
 				self.focus();

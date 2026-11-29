@@ -106,6 +106,28 @@ async fn first_setup_admin_login_and_code_issuance() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_server_failure_during_pairing_is_not_reported_as_a_bad_code() -> Result<()> {
+	let fixture = Fixture::start().await?;
+	let address = fixture.address()?;
+	let database = fixture.directory.path().join("server.sqlite");
+	blocking(move || {
+		let code = Store::open(&database)?.pairing_code()?;
+		let db = rusqlite::Connection::open(&database)?;
+		db.execute_batch(
+			"CREATE TRIGGER fail_device BEFORE INSERT ON devices BEGIN SELECT RAISE(ABORT,'injected'); END;",
+		)?;
+		assert_eq!(
+			kind(address.pair(code.clone(), "device".into())),
+			ServerError::Unexpected(503)
+		);
+		db.execute_batch("DROP TRIGGER fail_device;")?;
+		address.pair(code, "device".into())?;
+		Ok(())
+	})
+	.await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn admin_and_device_credentials_are_not_interchangeable() -> Result<()> {
 	let fixture = Fixture::start().await?;
 	let address = fixture.address()?;

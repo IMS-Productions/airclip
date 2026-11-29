@@ -1,5 +1,13 @@
 use super::*;
 
+fn texts(core: &Core) -> Result<Vec<(Uuid, String)>> {
+	Ok(core
+		.history()?
+		.into_iter()
+		.map(|clip| (clip.id, clip.content.text().unwrap_or_default().to_owned()))
+		.collect())
+}
+
 fn pairing() -> Pairing {
 	Pairing {
 		server_url: "https://localhost/".into(),
@@ -68,11 +76,9 @@ fn related_changes_rollback_together_and_sync_never_writes_preferences() -> Resu
 		sequence: 1,
 		mutation: Mutation {
 			id: Uuid::new_v4(),
-			operation: Operation::Add {
-				clip_id: Uuid::new_v4(),
-				text: "remote".into(),
-			},
+			operation: Operation::add(Uuid::new_v4(), "remote"),
 		},
+		device: None,
 	};
 	assert!(core.receive(change.clone()).is_err());
 	assert!(core.history()?.is_empty());
@@ -110,12 +116,14 @@ fn legacy_fixture(directory: &Path) -> Result<(Pairing, Vec<Mutation>)> {
 	for text in ["one", "two", "three"] {
 		let mutation = Mutation {
 			id: Uuid::new_v4(),
-			operation: Operation::Add {
-				clip_id: Uuid::new_v4(),
-				text: text.into(),
-			},
+			operation: Operation::add(Uuid::new_v4(), text),
 		};
-		let Operation::Add { clip_id, text } = &mutation.operation else {
+		let Operation::Add {
+			clip_id,
+			content: Content::Text(text),
+			..
+		} = &mutation.operation
+		else {
 			unreachable!()
 		};
 		db.execute(
@@ -374,15 +382,13 @@ fn deletion_wins_and_gaps_do_not_advance_cursor() -> Result<()> {
 	let id = Uuid::new_v4();
 	let add = Mutation {
 		id: Uuid::new_v4(),
-		operation: Operation::Add {
-			clip_id: id,
-			text: "late add".into(),
-		},
+		operation: Operation::add(id, "late add"),
 	};
 	assert!(
 		core.receive(Change {
 			sequence: 2,
-			mutation: add.clone()
+			mutation: add.clone(),
+			device: None,
 		})
 		.is_err()
 	);
@@ -391,10 +397,12 @@ fn deletion_wins_and_gaps_do_not_advance_cursor() -> Result<()> {
 	core.receive(Change {
 		sequence: 1,
 		mutation: add.clone(),
+		device: None,
 	})?;
 	core.receive(Change {
 		sequence: 1,
 		mutation: add,
+		device: None,
 	})?;
 	assert!(core.history()?.is_empty());
 	assert_eq!(core.cursor()?, 1);
@@ -429,16 +437,15 @@ fn local_pending_entries_sort_above_replay_then_use_server_order() -> Result<()>
 		sequence: 1,
 		mutation: Mutation {
 			id: Uuid::new_v4(),
-			operation: Operation::Add {
-				clip_id: remote_id,
-				text: "older remote".into(),
-			},
+			operation: Operation::add(remote_id, "older remote"),
 		},
+		device: None,
 	})?;
 	assert_eq!(core.history()?[0].id, local_id);
 	core.receive(Change {
 		sequence: 2,
 		mutation: pending,
+		device: None,
 	})?;
 	assert_eq!(
 		core.history()?
@@ -484,7 +491,7 @@ fn rejected_delete_retains_text_and_can_be_discarded() -> Result<()> {
 	)?;
 	assert_eq!(text, "recover me");
 	core.reject(deletion.id, SyncError::MutationIdConflict)?;
-	assert_eq!(core.history()?[0].text, "recover me");
+	assert_eq!(core.history()?[0].content.text(), Some("recover me"));
 	core.capture("unrelated".into())?;
 	assert!(matches!(
 		core.pending()?.unwrap().operation,
@@ -498,7 +505,7 @@ fn rejected_delete_retains_text_and_can_be_discarded() -> Result<()> {
 	assert!(
 		core.history()?
 			.iter()
-			.any(|clip| clip.id == id && clip.text == "recover me")
+			.any(|clip| clip.id == id && clip.content.text() == Some("recover me"))
 	);
 	assert_eq!(core.pending_count()?, 1);
 	Ok(())
@@ -524,7 +531,7 @@ fn rejected_add_blocks_its_delete_but_not_unrelated_uploads() -> Result<()> {
 	assert!(
 		core.history()?
 			.iter()
-			.any(|clip| clip.id == recovered && clip.text == "recover rejected add")
+			.any(|clip| clip.id == recovered && clip.content.text() == Some("recover rejected add"))
 	);
 	Ok(())
 }
@@ -540,6 +547,7 @@ fn queued_add_then_delete_stays_hidden_through_ack_and_replay() -> Result<()> {
 	core.receive(Change {
 		sequence: 1,
 		mutation: addition.clone(),
+		device: None,
 	})?;
 	assert!(core.history()?.is_empty());
 	core.acknowledge(addition.id)?;
@@ -550,6 +558,7 @@ fn queued_add_then_delete_stays_hidden_through_ack_and_replay() -> Result<()> {
 	core.receive(Change {
 		sequence: 2,
 		mutation: deletion,
+		device: None,
 	})?;
 	assert!(core.history()?.is_empty());
 	assert_eq!(core.cursor()?, 2);
@@ -613,10 +622,7 @@ fn invalid_local_pairing_is_terminal_and_releases_the_worker_slot() -> Result<()
 fn add(clip_id: Uuid, text: &str) -> Mutation {
 	Mutation {
 		id: Uuid::new_v4(),
-		operation: Operation::Add {
-			clip_id,
-			text: text.into(),
-		},
+		operation: Operation::add(clip_id, text),
 	}
 }
 
@@ -628,14 +634,9 @@ fn server_text_replaces_an_optimistic_add_with_the_same_clip_id() -> Result<()> 
 	core.receive(Change {
 		sequence: 1,
 		mutation: add(id, "server text"),
+		device: None,
 	})?;
-	assert_eq!(
-		core.history()?,
-		vec![Clip {
-			id,
-			text: "server text".into()
-		}]
-	);
+	assert_eq!(texts(&core)?, [(id, "server text".to_owned())]);
 	assert_eq!(core.cursor()?, 1);
 	assert_eq!(core.pending_count()?, 1);
 	Ok(())
@@ -652,11 +653,13 @@ fn late_add_after_a_committed_delete_stays_deleted() -> Result<()> {
 			id: Uuid::new_v4(),
 			operation: Operation::Delete { clip_id: id },
 		},
+		device: None,
 	})?;
 	assert_eq!(core.pending_count()?, 0);
 	core.receive(Change {
 		sequence: 2,
 		mutation: add(id, "too late"),
+		device: None,
 	})?;
 	assert!(core.history()?.is_empty());
 	assert_eq!(core.cursor()?, 2);
@@ -679,6 +682,7 @@ fn discarded_rejected_text_survives_under_its_own_identity() -> Result<()> {
 		let theirs = Change {
 			sequence: 1,
 			mutation: add(id, "server text"),
+			device: None,
 		};
 		if server_sends_first {
 			core.receive(theirs.clone())?;
@@ -693,12 +697,12 @@ fn discarded_rejected_text_survives_under_its_own_identity() -> Result<()> {
 		assert!(
 			history
 				.iter()
-				.any(|clip| clip.id == id && clip.text == "server text")
+				.any(|clip| clip.id == id && clip.content.text() == Some("server text"))
 		);
 		assert!(
 			history
 				.iter()
-				.any(|clip| clip.id != id && clip.text == "rejected text")
+				.any(|clip| clip.id != id && clip.content.text() == Some("rejected text"))
 		);
 		assert_eq!(core.pending_count()?, 0);
 	}
@@ -735,7 +739,12 @@ fn json_outbox_migrates_with_order_rejections_and_blocked_deletes_intact() -> Re
 		UPDATE sync_state SET cursor=7;",
 	)?;
 	for (position, mutation) in (1i64..).zip(&queued) {
-		if let Operation::Add { clip_id, text } = &mutation.operation {
+		if let Operation::Add {
+			clip_id,
+			content: Content::Text(text),
+			..
+		} = &mutation.operation
+		{
 			db.execute(
 				"INSERT INTO history(id,text,deleted,position) VALUES(?,?,0,?)",
 				params![clip_id.to_string(), text, position],
@@ -768,13 +777,7 @@ fn json_outbox_migrates_with_order_rejections_and_blocked_deletes_intact() -> Re
 	assert!(core.pending()?.is_none());
 	let recovered = core.discard_rejected(queued[0].id)?.unwrap();
 	assert_eq!(core.pending_count()?, 0);
-	assert_eq!(
-		core.history()?,
-		vec![Clip {
-			id: recovered,
-			text: "rejected".into()
-		}]
-	);
+	assert_eq!(texts(&core)?, [(recovered, "rejected".to_owned())]);
 	core.capture("queued after migration".into())?;
 	assert_eq!(core.pending_count()?, 1);
 	Ok(())
@@ -788,6 +791,7 @@ fn accepting_a_new_stream_keeps_old_history_in_order_below_it() -> Result<()> {
 		core.receive(Change {
 			sequence,
 			mutation: add(Uuid::new_v4(), text),
+			device: None,
 		})?;
 	}
 	core.capture("unsent".into())?;
@@ -799,8 +803,13 @@ fn accepting_a_new_stream_keeps_old_history_in_order_below_it() -> Result<()> {
 	core.receive(Change {
 		sequence: 1,
 		mutation: add(Uuid::new_v4(), "new"),
+		device: None,
 	})?;
-	let texts: Vec<_> = core.history()?.into_iter().map(|clip| clip.text).collect();
+	let texts: Vec<_> = core
+		.history()?
+		.into_iter()
+		.map(|clip| clip.content.text().unwrap().to_owned())
+		.collect();
 	assert_eq!(texts, ["unsent", "new", "old second", "old first"]);
 	Ok(())
 }
@@ -819,15 +828,108 @@ fn history_revision_moves_only_when_stored_data_changes() -> Result<()> {
 		sequence: 1,
 		mutation: Mutation {
 			id: Uuid::new_v4(),
-			operation: Operation::Add {
-				clip_id: Uuid::new_v4(),
-				text: "remote".into(),
-			},
+			operation: Operation::add(Uuid::new_v4(), "remote"),
 		},
+		device: None,
 	})?;
 	let received = core.revision()?;
 	assert_ne!(received, captured);
 	core.delete(id)?;
 	assert_ne!(core.revision()?, received);
+	Ok(())
+}
+
+/// True if any file under the directory holds the bytes, including SQLite free pages and WAL.
+fn on_disk(directory: &Path, needle: &str) -> Result<bool> {
+	for entry in std::fs::read_dir(directory)? {
+		let path = entry?.path();
+		// The lock file cannot be read on Windows while held, and holds nothing.
+		if path.is_file()
+			&& path.file_name().is_some_and(|name| name != "client.lock")
+			&& std::fs::read(path)?
+				.windows(needle.len())
+				.any(|window| window == needle.as_bytes())
+		{
+			return Ok(true);
+		}
+	}
+	Ok(false)
+}
+
+#[test]
+fn a_locked_entry_leaves_no_plaintext_on_disk() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let core = Core::open(directory.path(), Some(pairing()))?;
+	let secret = "correct-horse-battery-staple ".repeat(500);
+	let id = core.capture(secret.clone())?.unwrap();
+	assert!(on_disk(directory.path(), "correct-horse")?);
+	assert!(core.lock_entry(id, "").is_err());
+	core.lock_entry(id, "open sesame")?;
+	assert!(!on_disk(directory.path(), "correct-horse")?);
+	assert!(core.lock_entry(id, "again").is_err());
+	assert!(core.copy_to(id, |_, _| Ok(None)).is_err());
+	let error = core.unlock_text(id, "wrong").unwrap_err();
+	assert!(error.is::<WrongPassword>(), "{error:#}");
+	drop(core);
+	let core = Core::open(directory.path(), None)?;
+	assert_eq!(core.unlock_text(id, "open sesame")?, secret);
+	assert!(core.history()?[0].content.text().is_none());
+	// The addition still waiting to upload carries the sealed text, ahead of the lock itself.
+	let queued = core.pending()?.unwrap();
+	assert!(matches!(
+		queued.operation,
+		Operation::Add {
+			content: Content::Sealed(_),
+			..
+		}
+	));
+	// The server's echo of an earlier plaintext upload must not bring it back.
+	core.receive(Change {
+		sequence: 1,
+		mutation: Mutation {
+			id: queued.id,
+			operation: Operation::add(id, secret),
+		},
+		device: Some("laptop".into()),
+	})?;
+	assert!(core.history()?[0].content.text().is_none());
+	assert_eq!(core.history()?[0].device.as_deref(), Some("laptop"));
+	assert!(!on_disk(directory.path(), "correct-horse")?);
+	Ok(())
+}
+
+#[test]
+fn names_are_stored_and_removed_and_new_entries_are_dated() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let core = Core::open(directory.path(), Some(pairing()))?;
+	let id = core.capture("text".into())?.unwrap();
+	let entry = core.history()?.remove(0);
+	assert!(entry.added_at.is_some());
+	assert!(entry.local);
+	assert_eq!(entry.name, None);
+	core.rename(id, "  Shopping list ")?;
+	assert_eq!(core.history()?[0].name.as_deref(), Some("Shopping list"));
+	assert!(core.rename(id, "two\nlines").is_err());
+	assert!(core.rename(Uuid::new_v4(), "missing").is_err());
+	core.rename(id, "")?;
+	assert_eq!(core.history()?[0].name, None);
+	assert_eq!(core.pending_count()?, 3);
+	Ok(())
+}
+
+#[test]
+fn discarding_a_rejected_add_keeps_its_lock_and_drops_queued_changes() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let core = Core::open(directory.path(), Some(pairing()))?;
+	let id = core.capture("rejected secret".into())?.unwrap();
+	let rejected = core.pending()?.unwrap().id;
+	core.reject(rejected, SyncError::ClipIdConflict)?;
+	core.rename(id, "kept")?;
+	core.lock_entry(id, "pw")?;
+	assert!(core.pending()?.is_none());
+	let recovered = core.discard_rejected(rejected)?.unwrap();
+	assert_eq!(core.pending_count()?, 0);
+	assert_eq!(core.history()?[0].name.as_deref(), Some("kept"));
+	assert_eq!(core.unlock_text(recovered, "pw")?, "rejected secret");
 	Ok(())
 }

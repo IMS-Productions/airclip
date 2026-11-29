@@ -1,4 +1,4 @@
-use airclip_core::{Core, pair};
+use airclip_core::{Core, NotPaired, pair};
 use anyhow::{Context, Result, bail};
 use std::{io, path::PathBuf};
 
@@ -9,6 +9,12 @@ fn main() -> Result<()> {
 	)?);
 	let command = arguments.next().context("missing command")?;
 	if command == "pair" {
+		// `Core::open` keeps a saved pairing, so a new one would be silently thrown away.
+		match Core::open(&directory, None) {
+			Ok(_) => bail!("this directory is already paired; use repair"),
+			Err(error) if !error.is::<NotPaired>() => return Err(error),
+			Err(_) => {}
+		}
 		let server = arguments
 			.next()
 			.context("pair requires HTTPS server origin")?;
@@ -29,7 +35,7 @@ fn main() -> Result<()> {
 		}
 		"history" => {
 			for clip in core.history()? {
-				println!("{}\t{}", clip.id, clip.text);
+				println!("{}\t{}", clip.id, clip.content.text().unwrap_or("[locked]"));
 			}
 		}
 		"delete" => core.delete(

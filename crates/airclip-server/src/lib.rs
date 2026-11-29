@@ -17,6 +17,7 @@ use axum::{
 use std::{sync::Arc, time::Duration};
 pub use store::Store;
 use tokio::sync::watch;
+use uuid::Uuid;
 
 #[derive(Clone)]
 struct App {
@@ -51,7 +52,13 @@ pub fn router(store: Arc<Store>) -> Router {
 async fn pair(State(app): State<App>, Json(request): Json<PairRequest>) -> impl IntoResponse {
 	match app.store.pair(request) {
 		Ok(response) => (StatusCode::OK, Json(response)).into_response(),
-		Err(_) => (StatusCode::BAD_REQUEST, "pairing failed").into_response(),
+		Err(error) if error.is::<store::PairingRejected>() => {
+			(StatusCode::BAD_REQUEST, "pairing failed").into_response()
+		}
+		Err(error) => {
+			eprintln!("pairing failed: {error:#}");
+			StatusCode::SERVICE_UNAVAILABLE.into_response()
+		}
 	}
 }
 
@@ -97,8 +104,23 @@ async fn send(socket: &mut WebSocket, message: ServerMessage) -> anyhow::Result<
 	Ok(())
 }
 
+async fn send_error(
+	socket: &mut WebSocket,
+	code: SyncError,
+	mutation_id: Option<Uuid>,
+) -> anyhow::Result<()> {
+	send(socket, ServerMessage::Error { code, mutation_id }).await
+}
+
 async fn session(app: App, device: String, mut socket: WebSocket) {
-	let _ = run_session(&app, &device, &mut socket).await;
+	if let Err(error) = run_session(&app, &device, &mut socket).await {
+		// Parse errors can quote what was sent, which may be clipboard text.
+		if error.is::<serde_json::Error>() {
+			eprintln!("sync session for device {device} ended: invalid message");
+		} else {
+			eprintln!("sync session for device {device} ended: {error:#}");
+		}
+	}
 	let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
 }
 
@@ -112,28 +134,14 @@ async fn run_session(app: &App, device: &str, socket: &mut WebSocket) -> anyhow:
 	};
 	let mut cursor = after;
 	if after > app.store.latest_sequence()? {
-		send(
-			socket,
-			ServerMessage::Error {
-				code: SyncError::InvalidCursor,
-				mutation_id: None,
-			},
-		)
-		.await?;
+		send_error(socket, SyncError::InvalidCursor, None).await?;
 		return Ok(());
 	}
 	let mut ready = false;
 	let mut tick = tokio::time::interval(Duration::from_millis(250));
 	loop {
 		if !app.store.active(device)? {
-			send(
-				socket,
-				ServerMessage::Error {
-					code: SyncError::Unauthorized,
-					mutation_id: None,
-				},
-			)
-			.await?;
+			send_error(socket, SyncError::Unauthorized, None).await?;
 			return Ok(());
 		}
 		// The database is the stream. Notifications only wake readers; replay and live use the same cursor.
@@ -142,14 +150,7 @@ async fn run_session(app: &App, device: &str, socket: &mut WebSocket) -> anyhow:
 		if backlog {
 			for change in changes {
 				if !app.store.active(device)? {
-					send(
-						socket,
-						ServerMessage::Error {
-							code: SyncError::Unauthorized,
-							mutation_id: None,
-						},
-					)
-					.await?;
+					send_error(socket, SyncError::Unauthorized, None).await?;
 					return Ok(());
 				}
 				cursor = change.sequence;
@@ -167,12 +168,15 @@ async fn run_session(app: &App, device: &str, socket: &mut WebSocket) -> anyhow:
 					Some(Ok(Message::Text(text))) => {
 						let ClientMessage::Mutate { mutation } = serde_json::from_str(&text)? else { anyhow::bail!("unexpected resume"); };
 						if !ready {
-							send(socket, ServerMessage::Error { code: SyncError::InvalidRequest, mutation_id: Some(mutation.id) }).await?;
+							send_error(socket, SyncError::InvalidRequest, Some(mutation.id)).await?;
 							return Ok(());
 						}
 						if let Err(error) = app.store.commit(device, &mutation) {
-							let code = error.downcast_ref::<SyncError>().copied().unwrap_or(SyncError::Temporary);
-							send(socket, ServerMessage::Error { code, mutation_id: Some(mutation.id) }).await?;
+							let code = error.downcast_ref::<SyncError>().copied().unwrap_or_else(|| {
+								eprintln!("could not commit a mutation from device {device}: {error:#}");
+								SyncError::Temporary
+							});
+							send_error(socket, code, Some(mutation.id)).await?;
 							if code.rejects_mutation() { continue; }
 							return Ok(());
 						}

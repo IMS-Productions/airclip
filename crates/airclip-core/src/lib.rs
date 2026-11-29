@@ -1,16 +1,20 @@
 mod admin;
 pub mod json;
+mod seal;
 mod storage;
 mod sync;
 
 pub use admin::{AdminSession, PairingCode, ServerAddress, ServerError};
-use airclip_protocol::{Change, Mutation, Operation, SyncError};
+pub use airclip_protocol::Content;
+use airclip_protocol::{Change, Mutation, Operation, Sealed, SyncError, acceptable_name};
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+pub use seal::WrongPassword;
 use serde::{Deserialize, Serialize};
 use std::{
 	path::Path,
 	sync::{Arc, Mutex, MutexGuard, TryLockError},
+	time::{SystemTime, UNIX_EPOCH},
 };
 pub use storage::NotPaired;
 pub use sync::{SyncHandle, SyncStatus};
@@ -42,7 +46,14 @@ impl Default for Preferences {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Clip {
 	pub id: Uuid,
-	pub text: String,
+	pub content: Content,
+	pub name: Option<String>,
+	/// Unix seconds. Unknown for entries from older versions.
+	pub added_at: Option<u64>,
+	/// The server's name for the device that added it. Unknown until the server echoes it.
+	pub device: Option<String>,
+	/// Added here and not yet echoed by the server.
+	pub local: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,9 +133,13 @@ impl Core {
 		let mut db = Connection::open(directory.as_ref().join("history.sqlite"))
 			.context("open client database")?;
 		db.busy_timeout(std::time::Duration::from_secs(5))?;
-		db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;")?;
+		db.execute_batch(
+			"PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;",
+		)?;
 		let preferences_file = Arc::new(json::JsonFile::new(directory.as_ref().join("state.json")));
 		let preferences = storage::initialize(&mut db, &preferences_file, initial)?;
+		// Left pending if something else has the database open; the next open or lock retries.
+		let _ = storage::scrub(&db);
 		Ok(Self {
 			local: Arc::new(Mutex::new(Local {
 				db,
@@ -238,7 +253,14 @@ impl Core {
 				&mut local.db,
 				&Mutation {
 					id: Uuid::new_v4(),
-					operation: Operation::Add { clip_id: id, text },
+					operation: Operation::Add {
+						clip_id: id,
+						content: Content::Text(text),
+						added_at: SystemTime::now()
+							.duration_since(UNIX_EPOCH)
+							.ok()
+							.map(|since| since.as_secs()),
+					},
 				},
 			)?;
 			Some(id)
@@ -265,23 +287,86 @@ impl Core {
 		Ok(())
 	}
 
-	/// The adapter returns the new revision before delivering notifications for this write.
+	/// Gives the entry a name, or removes it when `name` is blank.
+	pub fn rename(&self, clip_id: Uuid, name: &str) -> Result<()> {
+		let name = name.trim();
+		if !acceptable_name(name) {
+			bail!("that name is too long or contains control characters");
+		}
+		let mut local = self.lock()?;
+		find(&local.db, clip_id)?;
+		queue(
+			&mut local.db,
+			&Mutation {
+				id: Uuid::new_v4(),
+				operation: Operation::Rename {
+					clip_id,
+					name: name.into(),
+				},
+			},
+		)?;
+		drop(local);
+		self.wake.notify_one();
+		Ok(())
+	}
+
+	/// Encrypts the entry and erases its plaintext here; sync does the same on the server and on
+	/// other devices. Slow by design, so call it off the UI thread. There is no recovery.
+	pub fn lock_entry(&self, clip_id: Uuid, password: &str) -> Result<()> {
+		if password.is_empty() {
+			bail!("a password is required");
+		}
+		let text = match find(&self.lock()?.db, clip_id)? {
+			Content::Text(text) => text,
+			Content::Sealed(_) => bail!("that entry is already locked"),
+		};
+		let sealed = seal::seal(&text, password)?;
+		let mut local = self.lock()?;
+		// It may have been deleted or locked while the key was being derived.
+		if find(&local.db, clip_id)?.text().is_none() {
+			bail!("that entry is already locked");
+		}
+		queue(
+			&mut local.db,
+			&Mutation {
+				id: Uuid::new_v4(),
+				operation: Operation::Lock { clip_id, sealed },
+			},
+		)?;
+		let scrubbed = storage::scrub(&local.db);
+		drop(local);
+		self.wake.notify_one();
+		scrubbed.context("the entry is locked, but its old text is not yet erased from disk")
+	}
+
+	/// The plaintext of a locked entry, which stays locked. Slow, like `lock_entry`.
+	pub fn unlock_text(&self, clip_id: Uuid, password: &str) -> Result<String> {
+		match find(&self.lock()?.db, clip_id)? {
+			Content::Sealed(sealed) => seal::open(&sealed, password),
+			Content::Text(text) => Ok(text),
+		}
+	}
+
+	/// Copies an unlocked entry. A locked one needs `unlock_text` and then `copy_text`.
 	pub fn copy_to(
 		&self,
 		clip_id: Uuid,
 		write: impl FnOnce(&str, ClipboardWrite) -> Result<Option<u64>>,
 	) -> Result<()> {
+		let content = find(&self.lock()?.db, clip_id)?;
+		let text = content.text().context("that entry is locked")?;
+		self.copy_text(text, write)
+	}
+
+	/// The adapter returns the new revision before delivering notifications for this write.
+	pub fn copy_text(
+		&self,
+		text: &str,
+		write: impl FnOnce(&str, ClipboardWrite) -> Result<Option<u64>>,
+	) -> Result<()> {
 		let _clipboard = self.clipboard_guard()?;
-		let (text, marker) = {
+		let marker = {
 			let mut local = self.lock()?;
-			let text: String = local
-				.db
-				.query_row(
-					"SELECT text FROM visible_history WHERE id=?",
-					[clip_id.to_string()],
-					|row| row.get(0),
-				)
-				.context("find clipboard entry")?;
 			if let Some(previous) = local.own_revision.take() {
 				local.observed_revision = Some(
 					local
@@ -293,15 +378,12 @@ impl Core {
 				.clipboard_serial
 				.checked_add(1)
 				.context("clipboard write counter exhausted")?;
-			(
-				text,
-				ClipboardWrite {
-					owner: local.clipboard_owner,
-					serial: local.clipboard_serial,
-				},
-			)
+			ClipboardWrite {
+				owner: local.clipboard_owner,
+				serial: local.clipboard_serial,
+			}
 		};
-		if let Some(revision) = write(&text, marker).context("write local clipboard")? {
+		if let Some(revision) = write(text, marker).context("write local clipboard")? {
 			let mut local = self.lock()?;
 			if local
 				.observed_revision
@@ -322,14 +404,30 @@ impl Core {
 
 	pub fn history(&self) -> Result<Vec<Clip>> {
 		let local = self.lock()?;
-		let mut statement = local.db.prepare("SELECT id,text FROM visible_history ORDER BY (sequence IS NULL) DESC,COALESCE(sequence,position) DESC,id")?;
-		let rows =
-			statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+		let mut statement = local.db.prepare(
+			"SELECT id,text,sealed,name,added_at,device,sequence IS NULL FROM visible_history
+			ORDER BY (sequence IS NULL) DESC,COALESCE(sequence,position) DESC,id",
+		)?;
+		let rows = statement.query_map([], |r| {
+			Ok((
+				r.get::<_, String>(0)?,
+				r.get::<_, Option<String>>(1)?,
+				r.get::<_, Option<String>>(2)?,
+				r.get::<_, Option<String>>(3)?,
+				r.get::<_, Option<i64>>(4)?,
+				r.get::<_, Option<String>>(5)?,
+				r.get::<_, bool>(6)?,
+			))
+		})?;
 		rows.map(|row| {
-			let (id, text) = row?;
+			let (id, text, sealed, name, added_at, device, unsequenced) = row?;
 			Ok(Clip {
 				id: Uuid::parse_str(&id)?,
-				text,
+				content: content(text, sealed)?,
+				name,
+				added_at: added_at.and_then(|seconds| u64::try_from(seconds).ok()),
+				local: unsequenced && device.is_none(),
+				device,
 			})
 		})
 		.collect()
@@ -379,7 +477,7 @@ impl Core {
 		Ok(())
 	}
 
-	/// Discard rejected work. Discarding an add also cancels its dependent queued deletes, and
+	/// Discard rejected work. Discarding an add also cancels its dependent queued changes, and
 	/// returns the new local-only ID of its text if the server does not hold that text.
 	pub fn discard_rejected(&self, mutation_id: Uuid) -> Result<Option<Uuid>> {
 		let mut local = self.lock()?;
@@ -392,14 +490,18 @@ impl Core {
 			)
 			.with_context(|| format!("find rejected mutation {mutation_id}"))?;
 		let recovered = match outbox_mutation(&tx, mutation_id)?.operation {
-			Operation::Add { clip_id, text } => {
+			Operation::Add {
+				clip_id,
+				content,
+				added_at,
+			} => {
 				tx.execute(
-					"DELETE FROM outbox WHERE position>? AND kind='delete' AND clip_id=?",
+					"DELETE FROM outbox WHERE position>? AND kind!='add' AND clip_id=?",
 					params![position, clip_id.to_string()],
 				)?;
-				keep_unsent_text(&tx, clip_id, text)?
+				keep_unsent_text(&tx, clip_id, content, added_at)?
 			}
-			Operation::Delete { .. } => None,
+			Operation::Rename { .. } | Operation::Lock { .. } | Operation::Delete { .. } => None,
 		};
 		tx.execute("DELETE FROM outbox WHERE id=?", [mutation_id.to_string()])?;
 		tx.commit()
@@ -443,7 +545,7 @@ impl Core {
 		let tx = local.db.transaction()?;
 		let mutation = outbox_mutation(&tx, id)?;
 		if matches!(mutation.operation, Operation::Delete { .. }) {
-			apply(&tx, &mutation, None)?;
+			apply(&tx, &mutation, None, None)?;
 		}
 		tx.execute("DELETE FROM outbox WHERE id=?", [id.to_string()])?;
 		tx.commit().context("commit upload acknowledgment")
@@ -463,14 +565,43 @@ impl Core {
 				.context(format!("server sequence gap after {cursor}")));
 		}
 		let tx = local.db.transaction()?;
-		apply(&tx, &change.mutation, Some(change.sequence))?;
+		apply(
+			&tx,
+			&change.mutation,
+			Some(change.sequence),
+			change.device.as_deref(),
+		)?;
 		tx.execute(
 			"UPDATE sync_state SET cursor=? WHERE id=1",
 			[i64::try_from(change.sequence)?],
 		)?;
 		tx.commit().context("commit incoming history and cursor")?;
+		if matches!(change.mutation.operation, Operation::Lock { .. }) {
+			// The change is committed; a failure here is retried at the next open or lock.
+			let _ = storage::scrub(&local.db);
+		}
 		Ok(true)
 	}
+}
+
+fn content(text: Option<String>, sealed: Option<String>) -> Result<Content> {
+	Ok(match sealed {
+		Some(sealed) => {
+			Content::Sealed(serde_json::from_str(&sealed).context("decode locked entry")?)
+		}
+		None => Content::Text(text.context("history entry has no text")?),
+	})
+}
+
+fn find(db: &Connection, clip_id: Uuid) -> Result<Content> {
+	let (text, sealed) = db
+		.query_row(
+			"SELECT text,sealed FROM visible_history WHERE id=?",
+			[clip_id.to_string()],
+			|row| Ok((row.get(0)?, row.get(1)?)),
+		)
+		.context("find clipboard entry")?;
+	content(text, sealed)
 }
 
 fn queue(db: &mut Connection, mutation: &Mutation) -> Result<()> {
@@ -478,20 +609,17 @@ fn queue(db: &mut Connection, mutation: &Mutation) -> Result<()> {
 		bail!("text exceeds 1 MiB limit");
 	}
 	let tx = db.transaction()?;
-	if matches!(mutation.operation, Operation::Add { .. }) {
-		apply(&tx, mutation, None)?;
+	// A queued delete only hides its entry until the server accepts it.
+	if !matches!(mutation.operation, Operation::Delete { .. }) {
+		apply(&tx, mutation, None, None)?;
 	}
-	let (kind, clip_id) = match &mutation.operation {
-		Operation::Add { clip_id, .. } => ("add", clip_id),
-		Operation::Delete { clip_id } => ("delete", clip_id),
-	};
 	tx.execute(
 		"INSERT INTO outbox(id,payload,kind,clip_id) VALUES(?,?,?,?)",
 		params![
 			mutation.id.to_string(),
 			serde_json::to_string(mutation)?,
-			kind,
-			clip_id.to_string()
+			mutation.operation.kind(),
+			mutation.operation.clip_id().to_string()
 		],
 	)?;
 	tx.commit().context("commit local history and outbox")
@@ -508,34 +636,106 @@ fn outbox_mutation(tx: &Transaction<'_>, id: Uuid) -> Result<Mutation> {
 	serde_json::from_str(&payload).with_context(|| format!("decode queued mutation {id}"))
 }
 
-/// A `sequence` marks the server's copy, which replaces an optimistic one. Tombstones always win.
-fn apply(tx: &Transaction<'_>, mutation: &Mutation, sequence: Option<u64>) -> Result<()> {
+/// A `sequence` marks the server's copy, which replaces an optimistic one. Tombstones always
+/// win, and a locked entry never takes plaintext back.
+fn apply(
+	tx: &Transaction<'_>,
+	mutation: &Mutation,
+	sequence: Option<u64>,
+	device: Option<&str>,
+) -> Result<()> {
 	match &mutation.operation {
-		Operation::Add { clip_id, text } => {
+		Operation::Add {
+			clip_id,
+			content,
+			added_at,
+		} => {
 			let sequence = sequence
 				.map(i64::try_from)
 				.transpose()
 				.context("sequence exceeds SQLite limits")?;
+			let sealed = match content {
+				Content::Sealed(sealed) => Some(serde_json::to_string(sealed)?),
+				Content::Text(_) => None,
+			};
 			tx.execute(
-				"INSERT INTO history(id,text,deleted,position,sequence)
-				VALUES(?,?,0,(SELECT COALESCE(MAX(position),0)+1 FROM history),?)
-				ON CONFLICT(id) DO UPDATE SET text=excluded.text,sequence=excluded.sequence
+				"INSERT INTO history(id,text,sealed,deleted,position,sequence,added_at,device)
+				VALUES(?1,?2,?3,0,(SELECT COALESCE(MAX(position),0)+1 FROM history),?4,?5,?6)
+				ON CONFLICT(id) DO UPDATE SET
+				text=CASE WHEN history.sealed IS NULL THEN excluded.text END,
+				sealed=COALESCE(history.sealed,excluded.sealed),
+				sequence=excluded.sequence,
+				added_at=COALESCE(excluded.added_at,history.added_at),
+				device=COALESCE(excluded.device,history.device)
 				WHERE history.deleted=0 AND excluded.sequence IS NOT NULL",
-				params![clip_id.to_string(), text, sequence],
+				params![
+					clip_id.to_string(),
+					content.text(),
+					sealed,
+					sequence,
+					added_at.and_then(|seconds| i64::try_from(seconds).ok()),
+					device
+				],
 			)?;
 		}
+		Operation::Rename { clip_id, name } => {
+			tx.execute(
+				"UPDATE history SET name=NULLIF(?,'') WHERE id=? AND deleted=0",
+				params![name, clip_id.to_string()],
+			)?;
+		}
+		Operation::Lock { clip_id, sealed } => lock_stored(tx, *clip_id, sealed)?,
 		Operation::Delete { clip_id } => {
-			tx.execute("INSERT INTO history(id,text,deleted,position) VALUES(?,NULL,1,0) ON CONFLICT(id) DO UPDATE SET text=NULL,deleted=1", [clip_id.to_string()])?;
+			tx.execute(
+				"INSERT INTO history(id,text,deleted,position) VALUES(?,NULL,1,0)
+				ON CONFLICT(id) DO UPDATE SET text=NULL,sealed=NULL,name=NULL,deleted=1",
+				[clip_id.to_string()],
+			)?;
 		}
 	}
 	Ok(())
 }
 
+/// Replaces every stored copy of the plaintext, including an addition still waiting to upload.
+fn lock_stored(tx: &Transaction<'_>, clip_id: Uuid, sealed: &Sealed) -> Result<()> {
+	let clip = clip_id.to_string();
+	tx.execute(
+		"UPDATE history SET text=NULL,sealed=? WHERE id=? AND deleted=0",
+		params![serde_json::to_string(sealed)?, clip],
+	)?;
+	let queued: Vec<String> = tx
+		.prepare("SELECT id FROM outbox WHERE clip_id=? AND kind='add'")?
+		.query_map([&clip], |row| row.get(0))?
+		.collect::<rusqlite::Result<_>>()?;
+	for id in queued {
+		let mut addition = outbox_mutation(tx, Uuid::parse_str(&id)?)?;
+		if let Operation::Add { content, .. } = &mut addition.operation {
+			*content = Content::Sealed(sealed.clone());
+		}
+		tx.execute(
+			"UPDATE outbox SET payload=? WHERE id=?",
+			params![serde_json::to_string(&addition)?, id],
+		)?;
+	}
+	tx.execute("INSERT OR IGNORE INTO scrub VALUES(1)", [])?;
+	Ok(())
+}
+
 /// Moves a rejected add's text away from an ID that the server may use for something else.
-fn keep_unsent_text(tx: &Transaction<'_>, clip_id: Uuid, text: String) -> Result<Option<Uuid>> {
+fn keep_unsent_text(
+	tx: &Transaction<'_>,
+	clip_id: Uuid,
+	content: Content,
+	added_at: Option<u64>,
+) -> Result<Option<Uuid>> {
+	let stored = match &content {
+		Content::Text(text) => text.clone(),
+		Content::Sealed(sealed) => serde_json::to_string(sealed)?,
+	};
 	let held_by_server: bool = tx.query_row(
-		"SELECT EXISTS(SELECT 1 FROM history WHERE id=? AND text=? AND sequence IS NOT NULL)",
-		params![clip_id.to_string(), text],
+		"SELECT EXISTS(SELECT 1 FROM history
+		WHERE id=? AND COALESCE(sealed,text)=? AND sequence IS NOT NULL)",
+		params![clip_id.to_string(), stored],
 		|row| row.get(0),
 	)?;
 	if held_by_server {
@@ -549,7 +749,8 @@ fn keep_unsent_text(tx: &Transaction<'_>, clip_id: Uuid, text: String) -> Result
 	if moved == 0 {
 		let operation = Operation::Add {
 			clip_id: recovered,
-			text,
+			content,
+			added_at,
 		};
 		apply(
 			tx,
@@ -557,6 +758,7 @@ fn keep_unsent_text(tx: &Transaction<'_>, clip_id: Uuid, text: String) -> Result
 				id: Uuid::new_v4(),
 				operation,
 			},
+			None,
 			None,
 		)?;
 	}

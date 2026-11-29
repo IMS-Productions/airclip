@@ -55,10 +55,7 @@ fn retries_are_idempotent_and_revoked_devices_cannot_commit() -> Result<()> {
 	let device = paired.device_id.to_string();
 	let mut mutation = Mutation {
 		id: Uuid::new_v4(),
-		operation: Operation::Add {
-			clip_id: Uuid::new_v4(),
-			text: "one".into(),
-		},
+		operation: Operation::add(Uuid::new_v4(), "one"),
 	};
 	store.commit(&device, &mutation)?;
 	drop(store);
@@ -128,10 +125,7 @@ fn device(store: &Store) -> Result<String> {
 fn addition(text: &str) -> Mutation {
 	Mutation {
 		id: Uuid::new_v4(),
-		operation: Operation::Add {
-			clip_id: Uuid::new_v4(),
-			text: text.into(),
-		},
+		operation: Operation::add(Uuid::new_v4(), text),
 	}
 }
 
@@ -205,5 +199,63 @@ fn existing_logs_gain_the_constraint_only_when_their_ids_are_unique() -> Result<
 		)?;
 		assert_eq!(constrained, !duplicated);
 	}
+	Ok(())
+}
+
+#[test]
+fn locking_rewrites_the_log_and_still_accepts_a_retry_of_the_addition() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let path = directory.path().join("server.sqlite");
+	let store = Store::open(&path)?;
+	let device = device(&store)?;
+	let addition = addition(&"correct-horse-battery-staple ".repeat(500));
+	store.commit(&device, &addition)?;
+	let sealed = Sealed {
+		salt: "ab".repeat(16),
+		nonce: "cd".repeat(24),
+		data: "ef".repeat(32),
+	};
+	let lock = Mutation {
+		id: Uuid::new_v4(),
+		operation: Operation::Lock {
+			clip_id: addition.operation.clip_id(),
+			sealed: sealed.clone(),
+		},
+	};
+	store.commit(&device, &lock)?;
+	for entry in std::fs::read_dir(directory.path())? {
+		let file = entry?.path();
+		if file
+			.extension()
+			.is_some_and(|extension| extension == "sqlite-shm")
+		{
+			continue;
+		}
+		assert!(
+			!std::fs::read(&file)?
+				.windows(13)
+				.any(|window| window == b"correct-horse"),
+			"{file:?} still holds the plaintext"
+		);
+	}
+	let changes = store.changes(0)?;
+	assert!(matches!(
+		&changes[0].mutation.operation,
+		Operation::Add { content: Content::Sealed(logged), .. } if *logged == sealed
+	));
+	assert_eq!(changes[0].device.as_deref(), Some("test"));
+	store.commit(&device, &addition)?;
+	assert_eq!(store.latest_sequence()?, 2);
+	Ok(())
+}
+
+#[test]
+fn device_names_with_control_characters_are_refused() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let store = Store::open(directory.path().join("server.sqlite"))?;
+	let mut forged = request(store.pairing_code()?);
+	forged.device_name = "mine\nfake-id\tfake".into();
+	assert!(store.pair(forged).is_err());
+	assert!(store.devices()?.is_empty());
 	Ok(())
 }

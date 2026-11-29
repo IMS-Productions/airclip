@@ -13,7 +13,18 @@ mod platform;
 #[path = "clipboard/windows.rs"]
 mod platform;
 
-pub use platform::{SUPPORTED, revision};
+pub use platform::{SUPPORTED, revision, set_private};
+use wxdragon::clipboard::Clipboard;
+
+/// Writes text and keeps it available after AirClip closes.
+pub fn set(text: &str) -> bool {
+	let clipboard = Clipboard::get();
+	let stored = clipboard.set_text(text);
+	if stored {
+		clipboard.flush();
+	}
+	stored
+}
 
 pub struct SystemClipboard;
 

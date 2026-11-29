@@ -1,7 +1,7 @@
 use crate::{
 	background, clipboard, code_dialog,
 	form::{self, Field, Form, Job, Outcome},
-	history_view::HistoryView,
+	history_view::{self, HistoryView},
 	session::{self, Connection, IssuedCode},
 	setup,
 	task::Task,
@@ -176,6 +176,7 @@ impl MainWindow {
 		Ok(true)
 	}
 
+	/// Everything that acts on an entry or the clipboard lives here, not on the panel.
 	fn add_menus(&self) {
 		let file = Menu::builder().build();
 		file.append(
@@ -185,16 +186,18 @@ impl MainWindow {
 			ItemKind::Normal,
 		);
 		let mut bar = MenuBar::builder().append(file, "&File");
+		let entries = Menu::builder().build();
+		history_view::append_commands(&entries);
 		if clipboard::SUPPORTED {
-			let history = Menu::builder().build();
-			history.append(
+			entries.append_separator();
+			entries.append(
 				ID_PAUSE,
 				"&Pause history",
 				"Stop adding copied text to history",
 				ItemKind::Check,
 			);
-			bar = bar.append(history, "&History");
 		}
+		bar = bar.append(entries, "&Clipboard");
 		let server = Menu::builder().build();
 		server.append(
 			ID_GENERATE_CODE,
@@ -204,6 +207,7 @@ impl MainWindow {
 		);
 		self.frame
 			.set_menu_bar(bar.append(server, "&Server").build());
+		self.history.enable_commands();
 		self.frame.layout();
 	}
 
@@ -362,7 +366,7 @@ impl MainWindow {
 
 	fn show_code(&self, issued: IssuedCode) {
 		self.state.borrow_mut().admin = Some(issued.admin.clone());
-		self.history.ignore(issued.code.clone());
+		self.history.ignore(&issued.code);
 		code_dialog::show(&self.frame, &issued);
 		self.history.focus();
 	}

@@ -1,15 +1,19 @@
 use crate::capture::Content;
 use windows_sys::{
-	Win32::System::{
-		DataExchange::{
-			CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
-			IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+	Win32::{
+		Foundation::GlobalFree,
+		System::{
+			DataExchange::{
+				CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+				IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+				SetClipboardData,
+			},
+			Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
 		},
-		Memory::{GlobalLock, GlobalSize, GlobalUnlock},
 	},
 	w,
 };
-use wxdragon::prelude::Clipboard;
+use wxdragon::prelude::*;
 
 pub const SUPPORTED: bool = true;
 const CF_UNICODETEXT: u32 = 13;
@@ -18,6 +22,60 @@ pub fn revision() -> Option<u64> {
 	// SAFETY: takes nothing and only reads a counter. Zero means no clipboard access.
 	let number = unsafe { GetClipboardSequenceNumber() };
 	(number != 0).then_some(u64::from(number))
+}
+
+/// Writes text marked so that clipboard history, cloud sync and monitors leave it alone.
+pub fn set_private(owner: &Frame, text: &str) -> bool {
+	// Line endings as wxWidgets writes them.
+	let units: Vec<u8> = text
+		.replace("\r\n", "\n")
+		.replace('\n', "\r\n")
+		.encode_utf16()
+		.chain(Some(0))
+		.flat_map(u16::to_le_bytes)
+		.collect();
+	let no = 0_u32.to_le_bytes();
+	// SAFETY: the owner is a live window, and the clipboard is closed on every path.
+	unsafe {
+		if OpenClipboard(owner.get_handle().cast()) == 0 {
+			return false;
+		}
+		let marked = EmptyClipboard() != 0
+			&& [
+				w!("ExcludeClipboardContentFromMonitorProcessing"),
+				w!("CanIncludeInClipboardHistory"),
+				w!("CanUploadToCloudClipboard"),
+			]
+			.into_iter()
+			.all(|name| put(register(name), &no));
+		// The text goes on last, so it is never there without its marks.
+		let stored = marked && put(CF_UNICODETEXT, &units);
+		CloseClipboard();
+		stored
+	}
+}
+
+/// # Safety
+/// The clipboard must be open and owned by this process.
+unsafe fn put(format: u32, bytes: &[u8]) -> bool {
+	// SAFETY: the block is as large as what is copied into it. The clipboard owns it once
+	// `SetClipboardData` succeeds, and it is freed here otherwise.
+	unsafe {
+		let handle = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+		if handle.is_null() {
+			return false;
+		}
+		let data = GlobalLock(handle).cast::<u8>();
+		if !data.is_null() {
+			data.copy_from_nonoverlapping(bytes.as_ptr(), bytes.len());
+			GlobalUnlock(handle);
+			if !SetClipboardData(format, handle).is_null() {
+				return true;
+			}
+		}
+		GlobalFree(handle);
+		false
+	}
 }
 
 pub fn content() -> Content {

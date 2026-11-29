@@ -100,7 +100,7 @@ fn text_replaced_while_being_read_is_not_offered() {
 #[test]
 fn an_ignored_text_is_never_offered() {
 	let mut capture = Capture::new(Some(5), false);
-	capture.ignore("123456".into());
+	capture.ignore("123456");
 	assert_eq!(capture.poll(&Fake::text(6, "123456")), Observed::Nothing);
 	assert_eq!(capture.poll(&Fake::text(7, " 123456\n")), Observed::Nothing);
 	assert_eq!(capture.poll(&Fake::text(8, "other")), copy("other", 8));
