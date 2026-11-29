@@ -3,7 +3,7 @@ use crate::{
 	form::{self, Field, Form, Job, Outcome},
 	history_view::{self, HistoryView},
 	session::{self, Connection, IssuedCode},
-	setup,
+	setup, speech,
 	task::Task,
 	ui,
 };
@@ -44,7 +44,6 @@ struct MainWindow {
 	frame: Frame,
 	history: HistoryView,
 	status: TextCtrl,
-	announcer: StaticText,
 	state: Rc<RefCell<State>>,
 }
 
@@ -53,8 +52,7 @@ pub fn open(directory: PathBuf) {
 	frame.set_size(frame.from_dip(Size::new(520, 480)));
 	let panel = Panel::builder(&frame).build();
 	let layout = BoxSizer::builder(Orientation::Vertical).build();
-	let announcer = ui::announcer(&panel);
-	let history = HistoryView::new(frame, &panel, &layout, announcer);
+	let history = HistoryView::new(frame, &panel, &layout);
 	ui::add(
 		&layout,
 		&StaticText::builder(&panel)
@@ -76,7 +74,6 @@ pub fn open(directory: PathBuf) {
 		frame,
 		history,
 		status,
-		announcer,
 		state: Rc::new(RefCell::new(State {
 			core: None,
 			sync: None,
@@ -113,6 +110,7 @@ pub fn open(directory: PathBuf) {
 		let window = window.clone();
 		move |_| {
 			window.refresh_status();
+			window.report_paired_devices();
 			window.history.record();
 			window.history.refresh();
 			window.finish_request();
@@ -304,10 +302,6 @@ impl MainWindow {
 			.set_title(if paused { PAUSED_TITLE } else { TITLE });
 	}
 
-	fn announce(&self, message: &str) {
-		live_region::announce(self.announcer, message);
-	}
-
 	fn refresh_status(&self) {
 		let connection = {
 			let mut state = self.state.borrow_mut();
@@ -323,7 +317,20 @@ impl MainWindow {
 		};
 		self.status.set_value(connection.describe());
 		if connection.worth_announcing() {
-			self.announce(connection.describe());
+			speech::announce(connection.describe());
+		}
+	}
+
+	fn report_paired_devices(&self) {
+		let names = self
+			.state
+			.borrow()
+			.sync
+			.as_ref()
+			.map(SyncHandle::take_paired_devices)
+			.unwrap_or_default();
+		if !names.is_empty() {
+			speech::announce_aloud(&format!("New device paired: {}.", names.join(", ")));
 		}
 	}
 
@@ -337,7 +344,7 @@ impl MainWindow {
 		};
 		match admin {
 			Some(admin) => {
-				self.announce("Generating a one-time code…");
+				speech::announce("Generating a one-time code…");
 				self.state.borrow_mut().request =
 					Some(Task::spawn(move || session::issue_code(admin)));
 			}

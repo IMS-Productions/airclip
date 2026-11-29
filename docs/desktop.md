@@ -32,6 +32,12 @@ Copying or showing a locked entry asks for the password. The entry stays locked,
 - Erasing the readable text covers AirClip's databases, not backups, clipboards, other programs, other entries with the same text, or blocks an SSD has not reclaimed.
 - Anyone with a copy of a database can guess passwords offline, so choose a strong one.
 
+## New devices
+
+When another device pairs with the server, AirClip speaks its name, using a system voice if no screen reader is running.
+
+Announcements go straight to the screen reader (through [prism](https://github.com/ethindp/prism)), so they are heard while AirClip is in the background.
+
 ## Tray
 
 **File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) hides AirClip while it keeps capturing and syncing. Bring it back from the tray or menu bar icon, whose menu also has Exit. On macOS the Dock icon works too. Closing the window quits.

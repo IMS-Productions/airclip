@@ -11,6 +11,7 @@ mod history_view;
 mod main_window;
 mod session;
 mod setup;
+mod speech;
 mod task;
 mod ui;
 

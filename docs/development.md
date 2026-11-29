@@ -9,6 +9,8 @@ cargo test --workspace
 cargo build --workspace --release
 ```
 
+The desktop app also builds prism, its speech library, which needs a C++23 compiler and CMake 3.24 or newer. The Linux packages are listed in [CI](../.github/workflows/ci.yml).
+
 CI does not run on pushes or pull requests. Start it from the repository's Actions tab, or:
 
 ```sh

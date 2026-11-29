@@ -3,11 +3,10 @@
 use crate::{
 	capture::{Capture, Observed},
 	clipboard::{self, SystemClipboard},
-	entry_dialogs, history, ui,
+	entry_dialogs, history, speech, ui,
 };
 use airclip_core::{ClipboardEvent, Core};
 use anyhow::{Result, bail};
-use live_region::Priority;
 use quiet_list::{QuietList, Select};
 use std::{
 	cell::{Cell, RefCell},
@@ -55,7 +54,6 @@ struct Entry {
 struct Inner {
 	frame: Frame,
 	list: QuietList<Uuid>,
-	announcer: StaticText,
 	core: RefCell<Option<Core>>,
 	entries: RefCell<HashMap<Uuid, Entry>>,
 	/// The core revision the list shows.
@@ -69,7 +67,7 @@ struct Inner {
 pub struct HistoryView(Rc<Inner>);
 
 impl HistoryView {
-	pub fn new(frame: Frame, panel: &Panel, layout: &BoxSizer, announcer: StaticText) -> Self {
+	pub fn new(frame: Frame, panel: &Panel, layout: &BoxSizer) -> Self {
 		// Created just before the list, so screen readers find it.
 		// No mnemonic: the list is not a tab stop to Windows, so Alt+letter would skip past it.
 		ui::add(
@@ -82,7 +80,6 @@ impl HistoryView {
 		let view = Self(Rc::new(Inner {
 			frame,
 			list,
-			announcer,
 			core: RefCell::new(None),
 			entries: RefCell::default(),
 			revision: Cell::new(None),
@@ -300,8 +297,7 @@ impl HistoryView {
 	}
 
 	pub fn announce(&self, message: &str) {
-		// Not High: that would cut off the reading of the row focus has just moved to.
-		live_region::announce_with_priority(self.0.announcer, message, Priority::Medium);
+		speech::announce(message);
 	}
 
 	fn fail(&self, message: &str) {
