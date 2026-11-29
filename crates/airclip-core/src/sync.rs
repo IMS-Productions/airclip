@@ -95,6 +95,7 @@ pub struct SyncHandle {
 	stop: watch::Sender<bool>,
 	thread: Option<JoinHandle<()>>,
 	status: Arc<Mutex<SyncStatus>>,
+	paired: Arc<Mutex<Vec<String>>>,
 }
 
 impl SyncHandle {
@@ -105,6 +106,14 @@ impl SyncHandle {
 			.unwrap_or(SyncStatus::Failed {
 				reason: "sync status lock poisoned".into(),
 			})
+	}
+
+	/// Names of devices paired with the server while this one was connected, each returned once.
+	pub fn take_paired_devices(&self) -> Vec<String> {
+		self.paired
+			.lock()
+			.map(|mut paired| std::mem::take(&mut *paired))
+			.unwrap_or_default()
 	}
 
 	pub fn request_stop(&self) {
@@ -136,6 +145,8 @@ impl Core {
 		let status = Arc::new(Mutex::new(SyncStatus::Connecting));
 		slot.status = Some(status.clone());
 		let worker_status = status.clone();
+		let paired = Arc::new(Mutex::new(Vec::new()));
+		let worker_paired = paired.clone();
 		let core = self.clone();
 		let (started, startup) = std::sync::mpsc::sync_channel(1);
 		let thread = std::thread::Builder::new()
@@ -155,7 +166,7 @@ impl Core {
 				if started.send(Ok(())).is_err() {
 					return;
 				}
-				runtime.block_on(reconnect(&core, receiver, &worker_status));
+				runtime.block_on(reconnect(&core, receiver, &worker_status, &worker_paired));
 			})
 			.context("start sync worker thread")?;
 		match startup
@@ -166,6 +177,7 @@ impl Core {
 				stop,
 				thread: Some(thread),
 				status,
+				paired,
 			}),
 			Err(error) => {
 				let _ = thread.join();
@@ -181,7 +193,12 @@ fn set_status(status: &Mutex<SyncStatus>, value: SyncStatus) {
 	}
 }
 
-async fn reconnect(core: &Core, mut stop: watch::Receiver<bool>, status: &Mutex<SyncStatus>) {
+async fn reconnect(
+	core: &Core,
+	mut stop: watch::Receiver<bool>,
+	status: &Mutex<SyncStatus>,
+	paired: &Mutex<Vec<String>>,
+) {
 	let mut delay = Duration::from_millis(250);
 	loop {
 		if *stop.borrow() {
@@ -192,7 +209,7 @@ async fn reconnect(core: &Core, mut stop: watch::Receiver<bool>, status: &Mutex<
 		let result = tokio::select! {
 			biased;
 			_ = stop.changed() => break,
-			result = session(core, status, &mut ready_since) => result,
+			result = session(core, status, paired, &mut ready_since) => result,
 		};
 		let Some(error) = result.err() else {
 			break;
@@ -308,6 +325,7 @@ fn connection_options(
 async fn session(
 	core: &Core,
 	status: &Mutex<SyncStatus>,
+	paired: &Mutex<Vec<String>>,
 	ready_since: &mut Option<Instant>,
 ) -> Result<()> {
 	let pairing = core.pairing().map_err(|error| {
@@ -355,12 +373,13 @@ async fn session(
 	.await
 	.context("send sync cursor")?;
 	set_status(status, SyncStatus::Replaying);
-	run_connected(core, status, &mut socket, ready_since).await
+	run_connected(core, status, paired, &mut socket, ready_since).await
 }
 
 async fn run_connected(
 	core: &Core,
 	status: &Mutex<SyncStatus>,
+	paired: &Mutex<Vec<String>>,
 	socket: &mut Socket,
 	ready_since: &mut Option<Instant>,
 ) -> Result<()> {
@@ -398,6 +417,9 @@ async fn run_connected(
 					Message::Text(text) => match serde_json::from_str::<ServerMessage>(&text).context("decode server message")? {
 						ServerMessage::Change { change } => {
 							if core.receive(change).context("commit received history")? { replay_deadline = Instant::now() + RESPONSE_TIMEOUT; }
+						},
+						ServerMessage::DevicePaired { device_name } => {
+							if let Ok(mut paired) = paired.lock() { paired.push(device_name); }
 						},
 						ServerMessage::Ready { through } => {
 							let cursor = core.cursor()?;
@@ -463,6 +485,7 @@ mod tests {
 			stop,
 			thread: Some(thread),
 			status: status.clone(),
+			paired: Arc::default(),
 		};
 		assert!(handle.shutdown().is_err());
 		assert!(matches!(*status.lock().unwrap(), SyncStatus::Failed { .. }));

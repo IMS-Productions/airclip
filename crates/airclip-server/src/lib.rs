@@ -16,13 +16,15 @@ use axum::{
 };
 use std::{sync::Arc, time::Duration};
 pub use store::Store;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 #[derive(Clone)]
 struct App {
 	store: Arc<Store>,
 	changed: watch::Sender<u64>,
+	/// Names of newly paired devices.
+	paired: broadcast::Sender<String>,
 	admin: Arc<admin::Admin>,
 }
 
@@ -45,13 +47,19 @@ pub fn router(store: Arc<Store>) -> Router {
 		.with_state(App {
 			store,
 			changed,
+			paired: broadcast::channel(16).0,
 			admin: Arc::default(),
 		})
 }
 
 async fn pair(State(app): State<App>, Json(request): Json<PairRequest>) -> impl IntoResponse {
+	let device_name = request.device_name.clone();
 	match app.store.pair(request) {
-		Ok(response) => (StatusCode::OK, Json(response)).into_response(),
+		Ok(response) => {
+			// Fails only when nobody is connected to hear it.
+			let _ = app.paired.send(device_name);
+			(StatusCode::OK, Json(response)).into_response()
+		}
 		Err(error) if error.is::<store::PairingRejected>() => {
 			(StatusCode::BAD_REQUEST, "pairing failed").into_response()
 		}
@@ -126,6 +134,7 @@ async fn session(app: App, device: String, mut socket: WebSocket) {
 
 async fn run_session(app: &App, device: &str, socket: &mut WebSocket) -> anyhow::Result<()> {
 	let mut changed = app.changed.subscribe();
+	let mut paired = app.paired.subscribe();
 	let first = tokio::time::timeout(Duration::from_secs(10), socket.recv())
 		.await?
 		.ok_or_else(|| anyhow::anyhow!("connection ended"))??;
@@ -143,6 +152,9 @@ async fn run_session(app: &App, device: &str, socket: &mut WebSocket) -> anyhow:
 		if !app.store.active(device)? {
 			send_error(socket, SyncError::Unauthorized, None).await?;
 			return Ok(());
+		}
+		while let Ok(device_name) = paired.try_recv() {
+			send(socket, ServerMessage::DevicePaired { device_name }).await?;
 		}
 		// The database is the stream. Notifications only wake readers; replay and live use the same cursor.
 		let changes = app.store.changes(cursor)?;

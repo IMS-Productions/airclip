@@ -11,6 +11,8 @@ A local copy and its queued upload are saved together, as are an incoming change
 
 Each client holds one authenticated WebSocket. The server replays its change log from the client's position, sends `Ready`, then streams live changes. The client checks that sequence numbers have no gaps, and uploads one change at a time after `Ready`.
 
+When a device pairs, the server sends `DevicePaired` with its name to every client connected at that moment. It is not part of the change log, so a client that is offline never hears of it.
+
 Lost connections retry with exponential backoff. A revoked device, a replaced server database, or an invalid sync state stops retries.
 
 ## Consistency rules

@@ -217,6 +217,10 @@ pub enum ServerMessage {
 	Ready {
 		through: u64,
 	},
+	/// Sent only to connections that are open when the pairing happens, never replayed.
+	DevicePaired {
+		device_name: String,
+	},
 	Error {
 		code: SyncError,
 		mutation_id: Option<Uuid>,

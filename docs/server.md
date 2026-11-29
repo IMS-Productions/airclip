@@ -37,7 +37,7 @@ There is no command to change or reset the password. Deleting the row in the `ad
 
 ## Upgrades and backups
 
-**Upgrade the server before the clients, then upgrade every client.** An older server drops the connection on a rename or lock, and an older client cannot decode them and stops syncing.
+**Upgrade the server before the clients, then upgrade every client.** An older server drops the connection on a rename or lock, and an older client cannot decode them and stops syncing. A client too old to know `DevicePaired` reconnects when it receives one.
 
 Back up with SQLite's backup facilities, or stop all clients and the server before copying the database and WAL files.
 

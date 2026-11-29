@@ -915,3 +915,48 @@ async fn names_devices_and_locks_reach_another_device() -> Result<()> {
 	second_sync.shutdown()?;
 	Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn connected_devices_hear_of_a_new_pairing_once() -> Result<()> {
+	let directory = tempfile::tempdir()?;
+	let store = Arc::new(Store::open(directory.path().join("server.sqlite"))?);
+	let server = TlsServer::start(airclip_server::router(store.clone())).await?;
+	let first_config = paired(&server, &store, "Desktop").await?;
+	let second_config = paired(&server, &store, "Laptop").await?;
+	let first = Core::open(directory.path().join("first"), Some(first_config))?;
+	let second = Core::open(directory.path().join("second"), Some(second_config))?;
+	let first_sync = first.start_sync()?;
+	let second_sync = second.start_sync()?;
+	wait(|| first_sync.status() == SyncStatus::Ready && second_sync.status() == SyncStatus::Ready)
+		.await;
+	assert!(first_sync.take_paired_devices().is_empty());
+
+	let third_config = paired(&server, &store, "Tablet").await?;
+	for sync in [&first_sync, &second_sync] {
+		let mut heard = Vec::new();
+		wait(|| {
+			heard.extend(sync.take_paired_devices());
+			!heard.is_empty()
+		})
+		.await;
+		assert_eq!(heard, ["Tablet"]);
+	}
+
+	// Neither the new device nor a reconnecting one is told about it afterwards.
+	let third = Core::open(directory.path().join("third"), Some(third_config))?;
+	let third_sync = third.start_sync()?;
+	first_sync.shutdown()?;
+	let first_sync = first.start_sync()?;
+	wait(|| first_sync.status() == SyncStatus::Ready && third_sync.status() == SyncStatus::Ready)
+		.await;
+	// Longer than the server's delivery tick.
+	tokio::time::sleep(Duration::from_millis(600)).await;
+	assert!(first_sync.take_paired_devices().is_empty());
+	assert!(second_sync.take_paired_devices().is_empty());
+	assert!(third_sync.take_paired_devices().is_empty());
+
+	third_sync.shutdown()?;
+	first_sync.shutdown()?;
+	second_sync.shutdown()?;
+	Ok(())
+}
