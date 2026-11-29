@@ -9,7 +9,7 @@ cargo test --workspace
 cargo build --workspace --release
 ```
 
-The desktop app also builds prism, its speech library, which needs a C++23 compiler and CMake 3.24 or newer. The Linux packages are listed in [CI](../.github/workflows/ci.yml).
+The Linux packages the desktop app needs are listed in [CI](../.github/workflows/ci.yml).
 
 CI does not run on pushes or pull requests. Start it from the repository's Actions tab, or:
 
@@ -40,7 +40,7 @@ It needs `MACOS_SIGN_IDENTITY` (a Developer ID Application certificate's name, o
 ## Status
 
 - On Windows (`x86_64-pc-windows-msvc`, Rust 1.99.1), these checks have passed with the tests run using `--test-threads=1`.
-- [CI](../.github/workflows/ci.yml) passed on Linux, Windows, and macOS for commit `2f01635`; later changes have no completed CI run.
+- [CI](../.github/workflows/ci.yml) passed on Linux, Windows, and macOS for commit `8796f99`; later changes have no completed CI run.
 - iOS and Android builds are unverified. They need their target standard libraries and C toolchains (Xcode or the NDK).
 
 ## Headless client

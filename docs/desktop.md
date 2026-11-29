@@ -2,7 +2,7 @@
 
 The binary is `airclip`. On macOS you can also [build it as an app](development.md#macos-app). It saves the server origin, the device credential, and the optional private CA, not the master password.
 
-The history list shows entries newest first: the name if there is one, the first 120 characters, when the entry was added, and on which device.
+The history list shows entries oldest first, opening on the newest: the name if there is one, the first 120 characters, when the entry was added, and on which device.
 
 ## What gets captured
 
@@ -34,9 +34,9 @@ Copying or showing a locked entry asks for the password. The entry stays locked,
 
 ## New devices
 
-When another device pairs with the server, AirClip speaks its name, using a system voice if no screen reader is running.
+When another device pairs with the server, AirClip announces its name to the screen reader.
 
-Announcements go straight to the screen reader (through [prism](https://github.com/ethindp/prism)), so they are heard while AirClip is in the background.
+Announcements go through [live-region](https://github.com/accessware/live-region). Without a screen reader they are silent, and they may not be heard while AirClip is hidden or in the background.
 
 ## Pairing again
 

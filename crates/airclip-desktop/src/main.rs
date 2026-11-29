@@ -12,7 +12,6 @@ mod main_window;
 mod session;
 mod setup;
 mod sound;
-mod speech;
 mod task;
 mod ui;
 

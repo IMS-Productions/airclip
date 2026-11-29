@@ -1,6 +1,6 @@
 //! A modal form that stays open while its request runs, so a failure can be retried in place.
 
-use crate::{speech, task::Task, ui};
+use crate::{task::Task, ui};
 use anyhow::Result;
 use std::{cell::RefCell, rc::Rc};
 use wxdragon::{prelude::*, timer::Timer};
@@ -60,7 +60,7 @@ struct State<T> {
 	result: Option<T>,
 }
 
-fn set_busy(fields: &[TextCtrl], status: StaticText, message: &str) {
+fn set_busy(fields: &[TextCtrl], status: StaticText, announcer: StaticText, message: &str) {
 	// Read-only rather than disabled: disabling the focused control loses focus.
 	for field in fields {
 		field.set_editable(message.is_empty());
@@ -70,7 +70,7 @@ fn set_busy(fields: &[TextCtrl], status: StaticText, message: &str) {
 	} else {
 		message
 	});
-	speech::announce(message);
+	live_region::announce(announcer, message);
 }
 
 fn focus_field(fields: &[TextCtrl], index: usize) {
@@ -138,6 +138,8 @@ pub fn show<T: Send + 'static>(
 	});
 	ui::add(&buttons, &button(ID_CANCEL, form.cancel));
 	layout.add_sizer(&buttons, 0, SizerFlag::AlignRight, 0);
+	// Created last so it never sits between a label and the control it names.
+	let announcer = ui::announcer(&dialog);
 	dialog.set_sizer_and_fit(layout, true);
 	dialog.set_escape_id(ID_CANCEL);
 	submit.set_default();
@@ -159,7 +161,7 @@ pub fn show<T: Send + 'static>(
 			let values: Vec<String> = fields.iter().map(TextCtrl::get_value).collect();
 			match validate(&values) {
 				Ok(job) => {
-					set_busy(&fields, status, working);
+					set_busy(&fields, status, announcer, working);
 					state.borrow_mut().task = Some(Task::spawn(job));
 				}
 				Err((index, message)) => {
@@ -192,7 +194,7 @@ pub fn show<T: Send + 'static>(
 					dialog.end_modal(ID_OK);
 				}
 				Err(error) => {
-					set_busy(&fields, status, "");
+					set_busy(&fields, status, announcer, "");
 					ui::show_error(&dialog, &error.to_string());
 					focus_field(&fields, 0);
 				}

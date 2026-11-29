@@ -3,10 +3,11 @@
 use crate::{
 	capture::{Capture, Observed},
 	clipboard::{self, SystemClipboard},
-	entry_dialogs, history, speech, ui,
+	entry_dialogs, history, ui,
 };
 use airclip_core::{ClipboardEvent, Core};
 use anyhow::{Result, bail};
+use live_region::Priority;
 use quiet_list::{QuietList, Select};
 use std::{
 	cell::{Cell, RefCell},
@@ -28,6 +29,11 @@ const ID_LOCK: Id = ID_HIGHEST + 23;
 const ID_DELETE: Id = ID_HIGHEST + 24;
 const COMMANDS: [Id; 5] = [ID_COPY, ID_VIEW, ID_RENAME, ID_LOCK, ID_DELETE];
 const KEY_C: i32 = 'C' as i32;
+const COPY_ITEM: &str = if cfg!(target_os = "macos") {
+	"&Copy (Command+C)"
+} else {
+	"&Copy (Ctrl+C)"
+};
 
 /// The entry commands, for the menu bar and the context menu.
 ///
@@ -35,8 +41,8 @@ const KEY_C: i32 = 'C' as i32;
 /// another control has focus.
 pub fn append_commands(menu: &Menu) {
 	for (id, label) in [
-		(ID_COPY, "&Copy (Enter)"),
-		(ID_VIEW, "&Show contents (Shift+Enter)"),
+		(ID_COPY, COPY_ITEM),
+		(ID_VIEW, "&Show contents (Enter)"),
 		(ID_RENAME, "&Rename...\tF2"),
 		(ID_LOCK, "&Lock entry...\tCtrl+L"),
 		(ID_DELETE, "&Delete (Del)"),
@@ -54,6 +60,7 @@ struct Entry {
 struct Inner {
 	frame: Frame,
 	list: QuietList<Uuid>,
+	announcer: StaticText,
 	core: RefCell<Option<Core>>,
 	entries: RefCell<HashMap<Uuid, Entry>>,
 	/// The core revision the list shows.
@@ -67,7 +74,7 @@ struct Inner {
 pub struct HistoryView(Rc<Inner>);
 
 impl HistoryView {
-	pub fn new(frame: Frame, panel: &Panel, layout: &BoxSizer) -> Self {
+	pub fn new(frame: Frame, panel: &Panel, layout: &BoxSizer, announcer: StaticText) -> Self {
 		// Created just before the list, so screen readers find it.
 		// No mnemonic: the list is not a tab stop to Windows, so Alt+letter would skip past it.
 		ui::add(
@@ -75,11 +82,13 @@ impl HistoryView {
 			&StaticText::builder(panel).with_label("History:").build(),
 		);
 		let list = QuietList::new(panel, NAME);
+		list.set_start_at_end(true);
 		layout.add(&list, 1, SizerFlag::All | SizerFlag::Expand, 6);
 
 		let view = Self(Rc::new(Inner {
 			frame,
 			list,
+			announcer,
 			core: RefCell::new(None),
 			entries: RefCell::default(),
 			revision: Cell::new(None),
@@ -104,7 +113,7 @@ impl HistoryView {
 		self.0
 			.list
 			.on_selection_changed(self.handler(Self::enable_commands));
-		self.0.list.on_activate(self.handler(Self::copy_selected));
+		self.0.list.on_activate(self.handler(Self::show_selected));
 		self.0
 			.list
 			.on_context_menu(self.handler(Self::show_context_menu));
@@ -120,11 +129,8 @@ impl HistoryView {
 			let view = Self(inner);
 			let code = key.get_key_code().unwrap_or(0);
 			if key.shift_down() {
-				let show = !key.control_down() && matches!(code, WXK_RETURN | WXK_NUMPAD_ENTER);
-				if show {
-					view.show_selected();
-				}
-				return show;
+				// Left alone, macOS takes Shift+Enter as activating the row.
+				return matches!(code, WXK_RETURN | WXK_NUMPAD_ENTER);
 			}
 			// The key labelled Delete on a Mac keyboard is wxWidgets' Backspace.
 			if cfg!(target_os = "macos") && code == WXK_BACK {
@@ -132,8 +138,8 @@ impl HistoryView {
 				return true;
 			}
 			match (key.control_down(), code) {
-				(false, WXK_RETURN | WXK_NUMPAD_ENTER)
-				| (true, KEY_C | WXK_INSERT | WXK_NUMPAD_INSERT) => view.copy_selected(),
+				(false, WXK_RETURN | WXK_NUMPAD_ENTER) => view.show_selected(),
+				(true, KEY_C | WXK_INSERT | WXK_NUMPAD_INSERT) => view.copy_selected(),
 				(false, WXK_DELETE | WXK_NUMPAD_DELETE) => view.delete_selected(),
 				_ => return false,
 			}
@@ -219,8 +225,10 @@ impl HistoryView {
 		// Recorded before reading, so a failure is reported once rather than on every poll.
 		self.0.revision.set(Some(revision));
 		let clips = core.history()?;
+		// The core lists the newest first.
 		let mut rows: Vec<_> = clips
 			.iter()
+			.rev()
 			.map(|clip| (clip.id, history::label(clip)))
 			.collect();
 		self.0.entries.replace(
@@ -241,7 +249,13 @@ impl HistoryView {
 		if rows.is_empty() {
 			rows.push((Uuid::nil(), EMPTY_ROW.into()));
 		}
-		self.0.list.update_labelled(rows, Select::Keep);
+		// Leaving the placeholder row, start on the newest entry rather than the oldest.
+		let select = if self.selected_entry().is_some() {
+			Select::Keep
+		} else {
+			Select::Start
+		};
+		self.0.list.update_labelled(rows, select);
 		self.enable_commands();
 		Ok(())
 	}
@@ -297,7 +311,8 @@ impl HistoryView {
 	}
 
 	pub fn announce(&self, message: &str) {
-		speech::announce(message);
+		// Not High: that would cut off the reading of the row focus has just moved to.
+		live_region::announce_with_priority(self.0.announcer, message, Priority::Medium);
 	}
 
 	fn fail(&self, message: &str) {

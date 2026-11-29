@@ -1,4 +1,4 @@
-use crate::{session::IssuedCode, speech, ui};
+use crate::{session::IssuedCode, ui};
 use std::time::Instant;
 use wxdragon::{clipboard::Clipboard, datetime::DateTime, prelude::*, timer::Timer};
 
@@ -50,6 +50,8 @@ pub fn show(parent: &dyn WxWidget, issued: &IssuedCode) {
 		.build();
 	ui::add(&layout, &status);
 
+	let announcer = ui::announcer(&dialog);
+
 	let buttons = BoxSizer::builder(Orientation::Horizontal).build();
 	let copy = Button::builder(&dialog)
 		.with_id(ID_COPY)
@@ -75,7 +77,7 @@ pub fn show(parent: &dyn WxWidget, issued: &IssuedCode) {
 			"Could not copy. Select the code and press Control+C."
 		};
 		status.set_label(message);
-		speech::announce(message);
+		live_region::announce(announcer, message);
 	});
 
 	let timer = Timer::new(&dialog);
@@ -87,7 +89,7 @@ pub fn show(parent: &dyn WxWidget, issued: &IssuedCode) {
 		}
 		copy.enable(false);
 		close.set_default();
-		speech::announce(EXPIRED);
+		live_region::announce(announcer, EXPIRED);
 	});
 	timer.start(
 		i32::try_from(remaining.as_millis())

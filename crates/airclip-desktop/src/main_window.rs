@@ -3,7 +3,7 @@ use crate::{
 	form::{self, Field, Form, Job, Outcome},
 	history_view::{self, HistoryView},
 	session::{self, Connection, IssuedCode, Syncing},
-	setup, sound, speech,
+	setup, sound,
 	task::Task,
 	ui,
 };
@@ -45,6 +45,7 @@ struct MainWindow {
 	frame: Frame,
 	history: HistoryView,
 	status: TextCtrl,
+	announcer: StaticText,
 	state: Rc<RefCell<State>>,
 }
 
@@ -53,7 +54,8 @@ pub fn open(directory: PathBuf) {
 	frame.set_size(frame.from_dip(Size::new(520, 480)));
 	let panel = Panel::builder(&frame).build();
 	let layout = BoxSizer::builder(Orientation::Vertical).build();
-	let history = HistoryView::new(frame, &panel, &layout);
+	let announcer = ui::announcer(&panel);
+	let history = HistoryView::new(frame, &panel, &layout, announcer);
 	ui::add(
 		&layout,
 		&StaticText::builder(&panel)
@@ -75,6 +77,7 @@ pub fn open(directory: PathBuf) {
 		frame,
 		history,
 		status,
+		announcer,
 		state: Rc::new(RefCell::new(State {
 			core: None,
 			sync: None,
@@ -312,6 +315,10 @@ impl MainWindow {
 			.set_title(if paused { PAUSED_TITLE } else { TITLE });
 	}
 
+	fn announce(&self, message: &str) {
+		live_region::announce(self.announcer, message);
+	}
+
 	fn refresh_status(&self) {
 		let polled = self.state.borrow_mut().sync.as_mut().map(Syncing::poll);
 		let status = match polled {
@@ -339,7 +346,7 @@ impl MainWindow {
 			sound::connected();
 		}
 		if connection.worth_announcing() {
-			speech::announce(connection.describe());
+			self.announce(connection.describe());
 		}
 	}
 
@@ -388,7 +395,7 @@ impl MainWindow {
 			.map(Syncing::take_paired_devices)
 			.unwrap_or_default();
 		if !names.is_empty() {
-			speech::announce_aloud(&format!("New device paired: {}.", names.join(", ")));
+			self.announce(&format!("New device paired: {}.", names.join(", ")));
 		}
 	}
 
@@ -419,7 +426,7 @@ impl MainWindow {
 		};
 		match admin {
 			Some(admin) => {
-				speech::announce("Generating a one-time code…");
+				self.announce("Generating a one-time code…");
 				self.state.borrow_mut().request =
 					Some(Task::spawn(move || session::issue_code(admin)));
 			}
