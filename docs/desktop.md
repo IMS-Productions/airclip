@@ -38,6 +38,10 @@ When another device pairs with the server, AirClip speaks its name, using a syst
 
 Announcements go straight to the screen reader (through [prism](https://github.com/ethindp/prism)), so they are heard while AirClip is in the background.
 
+## Pairing again
+
+If the server revokes this device or is reset, sync stops and **Server > Pair again** becomes available. It uses the saved server address, with the master password or a one-time code. History on this device is kept, and changes not yet uploaded are sent. Entries already uploaded before a reset are not sent again.
+
 ## Tray
 
 **File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) hides AirClip while it keeps capturing and syncing. Bring it back from the tray or menu bar icon, whose menu also has Exit. On macOS the Dock icon works too. Closing the window quits.
@@ -49,4 +53,4 @@ Announcements go straight to the screen reader (through [prism](https://github.c
 
 ## Limits
 
-The desktop client cannot re-pair a revoked device, recover from a replaced server database, or show rejected uploads.
+The desktop client cannot move to a different server address or show rejected uploads.

@@ -2,12 +2,12 @@ use crate::{
 	background, clipboard, code_dialog,
 	form::{self, Field, Form, Job, Outcome},
 	history_view::{self, HistoryView},
-	session::{self, Connection, IssuedCode},
+	session::{self, Connection, IssuedCode, Syncing},
 	setup, speech,
 	task::Task,
 	ui,
 };
-use airclip_core::{AdminSession, Core, ServerError, SyncHandle};
+use airclip_core::{AdminSession, Core, ServerError};
 use anyhow::Result;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use wx_utils::tray::{Tray, Visibility};
@@ -16,6 +16,7 @@ use wxdragon::{event::MenuEvents, prelude::*, timer::Timer};
 const ID_GENERATE_CODE: Id = ID_HIGHEST + 10;
 const ID_PAUSE: Id = ID_HIGHEST + 11;
 const ID_TRAY: Id = ID_HIGHEST + 12;
+const ID_PAIR_AGAIN: Id = ID_HIGHEST + 13;
 /// Command+M is already Minimize on macOS.
 const TRAY_ITEM: &str = if cfg!(target_os = "macos") {
 	"Minimize to &tray\tCtrl+Shift+M"
@@ -29,7 +30,7 @@ const START_DELAY_MILLISECONDS: i32 = 50;
 
 struct State {
 	core: Option<Core>,
-	sync: Option<SyncHandle>,
+	sync: Option<Syncing>,
 	connection: Connection,
 	/// Held in memory only.
 	admin: Option<AdminSession>,
@@ -123,6 +124,7 @@ pub fn open(directory: PathBuf) {
 			window.history.on_menu(event.get_id());
 			match event.get_id() {
 				ID_GENERATE_CODE => window.generate_code(),
+				ID_PAIR_AGAIN => window.pair_again(),
 				ID_PAUSE => window.toggle_pause(),
 				ID_TRAY => window.hide_to_tray(),
 				_ => {}
@@ -155,7 +157,7 @@ impl MainWindow {
 				Core::open(directory, Some(configured.pairing))?
 			}
 		};
-		let sync = core.start_sync()?;
+		let sync = Syncing::start(&core)?;
 		let paused = session::history_paused(&core)?;
 		self.history.attach(core.clone(), paused);
 		{
@@ -203,8 +205,15 @@ impl MainWindow {
 			"Create a code that pairs another device",
 			ItemKind::Normal,
 		);
+		server.append(
+			ID_PAIR_AGAIN,
+			"&Pair again...",
+			"Reconnect after this device was revoked or the server was reset",
+			ItemKind::Normal,
+		);
 		self.frame
 			.set_menu_bar(bar.append(server, "&Server").build());
+		self.offer_pairing(false);
 		self.history.enable_commands();
 		self.frame.layout();
 	}
@@ -303,11 +312,19 @@ impl MainWindow {
 	}
 
 	fn refresh_status(&self) {
+		let polled = self.state.borrow_mut().sync.as_mut().map(Syncing::poll);
+		let status = match polled {
+			Some(Ok(status)) => status,
+			Some(Err(error)) => {
+				// Dropped first: the message box runs its own event loop, and this timer with it.
+				self.state.borrow_mut().sync = None;
+				ui::show_error(&self.frame, &format!("Sync stopped. {error:#}"));
+				return self.history.focus();
+			}
+			None => return,
+		};
 		let connection = {
 			let mut state = self.state.borrow_mut();
-			let Some(status) = state.sync.as_ref().map(SyncHandle::status) else {
-				return;
-			};
 			let next = state.connection.next(&status);
 			if next == state.connection {
 				return;
@@ -316,9 +333,46 @@ impl MainWindow {
 			next
 		};
 		self.status.set_value(connection.describe());
+		self.offer_pairing(connection.needs_pairing());
 		if connection.worth_announcing() {
 			speech::announce(connection.describe());
 		}
+	}
+
+	fn offer_pairing(&self, offered: bool) {
+		if let Some(bar) = self.frame.get_menu_bar() {
+			bar.enable_item(ID_PAIR_AGAIN, offered);
+		}
+	}
+
+	fn pair_again(&self) {
+		let (core, sync) = {
+			let mut state = self.state.borrow_mut();
+			if !state.connection.needs_pairing() {
+				return;
+			}
+			(state.core.clone(), state.sync.take())
+		};
+		let Some(core) = core else {
+			return;
+		};
+		let result = sync
+			.map_or(Ok(()), |mut sync| sync.stop())
+			.and_then(|()| core.server_address())
+			.and_then(|server| {
+				let Some(repaired) = setup::pair_again(&self.frame, &core, server) else {
+					return Ok(());
+				};
+				let sync = Syncing::after_pairing(&core)?;
+				let mut state = self.state.borrow_mut();
+				state.admin = repaired.admin;
+				state.sync = Some(sync);
+				Ok(())
+			});
+		if let Err(error) = result {
+			ui::show_error(&self.frame, &format!("{error:#}"));
+		}
+		self.history.focus();
 	}
 
 	fn report_paired_devices(&self) {
@@ -327,7 +381,7 @@ impl MainWindow {
 			.borrow()
 			.sync
 			.as_ref()
-			.map(SyncHandle::take_paired_devices)
+			.map(Syncing::take_paired_devices)
 			.unwrap_or_default();
 		if !names.is_empty() {
 			speech::announce_aloud(&format!("New device paired: {}.", names.join(", ")));

@@ -1,39 +1,70 @@
 use super::*;
 use airclip_server::Store;
 use std::{
+	path::Path,
 	sync::Arc,
 	time::{Duration, Instant},
 };
 
 struct TlsServer {
 	address: ServerAddress,
-	_directory: tempfile::TempDir,
-	_runtime: tokio::runtime::Runtime,
+	directory: tempfile::TempDir,
+	tls: axum_server::tls_rustls::RustlsConfig,
+	task: tokio::task::JoinHandle<std::io::Result<()>>,
+	runtime: tokio::runtime::Runtime,
+}
+
+type Task = tokio::task::JoinHandle<std::io::Result<()>>;
+
+fn listen(
+	runtime: &tokio::runtime::Runtime,
+	listener: std::net::TcpListener,
+	tls: axum_server::tls_rustls::RustlsConfig,
+	database: &Path,
+) -> Result<Task> {
+	listener.set_nonblocking(true)?;
+	let store = Arc::new(Store::open(database)?);
+	let _guard = runtime.enter();
+	let server = axum_server::from_tcp_rustls(listener, tls)?;
+	Ok(tokio::spawn(
+		server.serve(airclip_server::router(store).into_make_service()),
+	))
+}
+
+impl TlsServer {
+	/// The same address and certificate, with an empty database.
+	fn wipe(&mut self) -> Result<()> {
+		self.task.abort();
+		let _ = self.runtime.block_on(&mut self.task);
+		let url = self.address.url();
+		let listener =
+			std::net::TcpListener::bind(url.trim_start_matches("https://").trim_end_matches('/'))?;
+		let database = self.directory.path().join("wiped.sqlite");
+		self.task = listen(&self.runtime, listener, self.tls.clone(), &database)?;
+		Ok(())
+	}
 }
 
 fn serve() -> Result<TlsServer> {
 	let _ = rustls::crypto::ring::default_provider().install_default();
 	let runtime = tokio::runtime::Runtime::new()?;
 	let directory = tempfile::tempdir()?;
-	let store = Arc::new(Store::open(directory.path().join("server.sqlite"))?);
 	let certified = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])?;
 	let pem = certified.cert.pem();
 	let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-	listener.set_nonblocking(true)?;
 	let port = listener.local_addr()?.port();
-	let key = certified.key_pair.serialize_pem();
-	let certificate = pem.clone().into_bytes();
-	runtime.block_on(async move {
-		let tls =
-			axum_server::tls_rustls::RustlsConfig::from_pem(certificate, key.into_bytes()).await?;
-		let server = axum_server::from_tcp_rustls(listener, tls)?;
-		tokio::spawn(server.serve(airclip_server::router(store).into_make_service()));
-		anyhow::Ok(())
-	})?;
+	let tls = runtime.block_on(axum_server::tls_rustls::RustlsConfig::from_pem(
+		pem.clone().into_bytes(),
+		certified.key_pair.serialize_pem().into_bytes(),
+	))?;
+	let database = directory.path().join("server.sqlite");
+	let task = listen(&runtime, listener, tls.clone(), &database)?;
 	Ok(TlsServer {
 		address: ServerAddress::new("127.0.0.1", port, Some(pem))?,
-		_directory: directory,
-		_runtime: runtime,
+		directory,
+		tls,
+		task,
+		runtime,
 	})
 }
 
@@ -149,4 +180,69 @@ fn pausing_history_is_remembered_and_keeps_other_settings() -> Result<()> {
 	set_history_paused(&core, true)?;
 	assert!(history_paused(&core)?);
 	Ok(())
+}
+
+/// Polls until `wanted`, returning every status reported on the way.
+fn watch(sync: &mut Syncing, wanted: SyncStatus) -> Result<Vec<SyncStatus>> {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	let mut seen = Vec::new();
+	loop {
+		let status = sync.poll()?;
+		if seen.last() != Some(&status) {
+			seen.push(status.clone());
+		}
+		if status == wanted {
+			return Ok(seen);
+		}
+		assert!(Instant::now() < deadline, "never {wanted:?}: {seen:?}");
+		std::thread::sleep(Duration::from_millis(20));
+	}
+}
+
+#[test]
+fn pairing_again_after_a_server_reset_keeps_history_and_resumes() -> Result<()> {
+	let mut server = serve()?;
+	let password = "a long master password";
+	let admin = create_password(&server.address, password)?.unwrap();
+	let directory = tempfile::tempdir()?;
+	let core = Core::open(directory.path(), Some(pair_as_admin(&admin)?))?;
+	core.capture("before the reset".into())?;
+	let mut sync = Syncing::start(&core)?;
+	watch(&mut sync, SyncStatus::Ready)?;
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while core.pending_count()? != 0 {
+		assert!(Instant::now() < deadline, "never uploaded");
+		std::thread::sleep(Duration::from_millis(20));
+	}
+	sync.stop()?;
+
+	server.wipe()?;
+	let mut sync = Syncing::start(&core)?;
+	watch(&mut sync, SyncStatus::Unauthorized)?;
+	sync.stop()?;
+
+	let admin = create_password(&server.address, password)?.unwrap();
+	repair_as_admin(&core, &admin)?;
+	let mut sync = Syncing::after_pairing(&core)?;
+	let seen = watch(&mut sync, SyncStatus::Ready)?;
+	assert!(!seen.contains(&SyncStatus::StreamChanged), "{seen:?}");
+	let history = core.history()?;
+	assert_eq!(history.len(), 1);
+	assert_eq!(history[0].content.text(), Some("before the reset"));
+	sync.stop()
+}
+
+#[test]
+fn only_connections_that_pairing_can_fix_offer_it() {
+	assert!(Connection::Unauthorized.needs_pairing());
+	assert!(Connection::ServerReplaced.needs_pairing());
+	for other in [
+		Connection::Connecting,
+		Connection::Connected,
+		Connection::Disconnected,
+		Connection::Failed,
+		Connection::Stopped,
+	] {
+		assert!(!other.needs_pairing(), "{other:?}");
+	}
 }

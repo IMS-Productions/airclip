@@ -1,10 +1,10 @@
-//! The dialogs for first-run setup and pairing.
+//! The dialogs for first-run setup, pairing, and pairing again.
 
 use crate::{
 	form::{self, Field, Form, Invalid, Job, Outcome},
 	session, ui,
 };
-use airclip_core::{AdminSession, Pairing, ServerAddress, ServerError};
+use airclip_core::{AdminSession, Core, Pairing, ServerAddress, ServerError};
 use wxdragon::prelude::*;
 
 /// The TLS proxy's port, not the server's plain-HTTP `DEFAULT_PORT`.
@@ -106,7 +106,7 @@ fn pair_this_device(admin: AdminSession) -> anyhow::Result<Configured> {
 pub fn new_password<T: Send + 'static>(
 	parent: &dyn WxWidget,
 	server: ServerAddress,
-	then: fn(AdminSession) -> anyhow::Result<T>,
+	then: impl Fn(AdminSession) -> anyhow::Result<T> + Clone + Send + 'static,
 ) -> Option<Option<T>> {
 	let form = Form {
 		title: "Set master password",
@@ -122,7 +122,7 @@ pub fn new_password<T: Send + 'static>(
 	};
 	let outcome = form::show(parent, form, move |values| {
 		session::check_new_password(&values[0], &values[1])?;
-		let (server, password) = (server.clone(), values[0].clone());
+		let (server, password, then) = (server.clone(), values[0].clone(), then.clone());
 		Ok(Box::new(move || {
 			session::create_password(&server, &password)?
 				.map(then)
@@ -160,6 +160,14 @@ fn sign_in(parent: &dyn WxWidget, server: ServerAddress) -> Outcome<Configured> 
 }
 
 fn pair_with_code(parent: &dyn WxWidget, server: ServerAddress) -> Option<Pairing> {
+	code_form(parent, move |code| session::pair_with_code(&server, code))
+}
+
+/// `redeem` runs on the worker thread with the entered code.
+fn code_form<T: Send + 'static>(
+	parent: &dyn WxWidget,
+	redeem: impl Fn(&str) -> anyhow::Result<T> + Clone + Send + 'static,
+) -> Option<T> {
 	let form = Form {
 		title: "Pair with a one-time code",
 		intro: "On a device that is already set up, choose Server, then Generate one-time code. Enter that code here before it expires.",
@@ -170,14 +178,72 @@ fn pair_with_code(parent: &dyn WxWidget, server: ServerAddress) -> Option<Pairin
 		working: "Pairing this device…",
 	};
 	let outcome = form::show(parent, form, move |values| {
-		let (server, code) = (server.clone(), values[0].clone());
+		let (redeem, code) = (redeem.clone(), values[0].clone());
 		if code.trim().is_empty() {
 			return Err((0, "Enter the one-time code.".into()));
 		}
-		Ok(Box::new(move || session::pair_with_code(&server, &code)) as Job<_>)
+		Ok(Box::new(move || redeem(&code)) as Job<_>)
 	});
 	match outcome {
-		Outcome::Submitted(pairing) => Some(pairing),
+		Outcome::Submitted(redeemed) => Some(redeemed),
 		_ => None,
+	}
+}
+
+pub struct Repaired {
+	/// Set when the master password was used.
+	pub admin: Option<AdminSession>,
+}
+
+/// Pairs this device with its saved server again. Sync must be stopped. Returns `None` if the
+/// user cancels.
+pub fn pair_again(parent: &dyn WxWidget, core: &Core, server: ServerAddress) -> Option<Repaired> {
+	loop {
+		let form = Form {
+			title: "Pair this device again",
+			intro: "Sign in with the master password of the same server, or use a one-time code. History on this device is kept. If the server was reset, earlier entries stay on this device only.",
+			fields: vec![Field::password("&Master password:")],
+			submit: "&Sign in and pair",
+			alternate: Some("Pair with a &one-time code"),
+			cancel: "Cancel",
+			working: "Signing in and pairing…",
+		};
+		let (address, client) = (server.clone(), core.clone());
+		let outcome = form::show(parent, form, move |values| {
+			let (server, password) = (address.clone(), require_password(values)?);
+			let core = client.clone();
+			Ok(Box::new(move || match server.log_in(&password) {
+				Ok(admin) => {
+					session::repair_as_admin(&core, &admin)?;
+					Ok(Some(admin))
+				}
+				// A reset server has no master password yet.
+				Err(error) if session::is_error(&error, ServerError::NotSetUp) => Ok(None),
+				Err(error) => Err(error),
+			}) as Job<_>)
+		});
+		match outcome {
+			Outcome::Submitted(Some(admin)) => return Some(Repaired { admin: Some(admin) }),
+			Outcome::Submitted(None) => {
+				let client = core.clone();
+				let created = new_password(parent, server.clone(), move |admin| {
+					session::repair_as_admin(&client, &admin)?;
+					Ok(admin)
+				});
+				match created {
+					Some(Some(admin)) => return Some(Repaired { admin: Some(admin) }),
+					Some(None) => ui::show_error(parent, &ServerError::AlreadySetUp.to_string()),
+					None => {}
+				}
+			}
+			Outcome::Alternate => {
+				let client = core.clone();
+				let redeem = move |code: &str| session::repair_with_code(&client, code);
+				if code_form(parent, redeem).is_some() {
+					return Some(Repaired { admin: None });
+				}
+			}
+			Outcome::Cancelled => return None,
+		}
 	}
 }

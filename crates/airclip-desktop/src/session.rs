@@ -1,7 +1,7 @@
 //! Setup, pairing and sync status logic. Nothing here touches the UI.
 
 use airclip_core::{
-	AdminSession, Core, NotPaired, Pairing, ServerAddress, ServerError, SyncStatus,
+	AdminSession, Core, NotPaired, Pairing, ServerAddress, ServerError, SyncHandle, SyncStatus,
 };
 use airclip_protocol::{MAX_DEVICE_NAME_BYTES, MIN_PASSWORD_CHARS, acceptable_new_password};
 use anyhow::{Context, Result, bail};
@@ -110,6 +110,70 @@ pub fn create_password(server: &ServerAddress, password: &str) -> Result<Option<
 	}
 }
 
+/// Replaces this device's credential on the same server. Sync must be stopped.
+pub fn repair_with_code(core: &Core, code: &str) -> Result<()> {
+	core.repair(code.trim().into(), device_name())
+}
+
+pub fn repair_as_admin(core: &Core, admin: &AdminSession) -> Result<()> {
+	repair_with_code(core, &admin.pairing_code()?.code)
+}
+
+/// The running sync worker.
+pub struct Syncing {
+	core: Core,
+	handle: Option<SyncHandle>,
+	/// Pairing again vouches for the server, so a replaced one is accepted until sync is ready.
+	just_paired: bool,
+}
+
+impl Syncing {
+	pub fn start(core: &Core) -> Result<Self> {
+		Ok(Self {
+			core: core.clone(),
+			handle: Some(core.start_sync()?),
+			just_paired: false,
+		})
+	}
+
+	pub fn after_pairing(core: &Core) -> Result<Self> {
+		let mut syncing = Self::start(core)?;
+		syncing.just_paired = true;
+		Ok(syncing)
+	}
+
+	pub fn poll(&mut self) -> Result<SyncStatus> {
+		let Some(handle) = &self.handle else {
+			return Ok(SyncStatus::Stopped);
+		};
+		let status = handle.status();
+		if self.just_paired && status == SyncStatus::StreamChanged {
+			self.just_paired = false;
+			// The worker has to finish before the core lets go of the old stream.
+			self.stop()?;
+			self.core.accept_new_stream()?;
+			self.handle = Some(self.core.start_sync()?);
+			return Ok(SyncStatus::Connecting);
+		}
+		if status == SyncStatus::Ready {
+			self.just_paired = false;
+		}
+		Ok(status)
+	}
+
+	pub fn take_paired_devices(&self) -> Vec<String> {
+		self.handle
+			.as_ref()
+			.map(SyncHandle::take_paired_devices)
+			.unwrap_or_default()
+	}
+
+	/// Waits for the worker, which is quick once sync has given up.
+	pub fn stop(&mut self) -> Result<()> {
+		self.handle.take().map_or(Ok(()), SyncHandle::shutdown)
+	}
+}
+
 pub struct IssuedCode {
 	pub admin: AdminSession,
 	pub code: String,
@@ -162,6 +226,11 @@ impl Connection {
 		}
 	}
 
+	/// Whether sync has stopped for a reason that pairing again fixes.
+	pub fn needs_pairing(self) -> bool {
+		matches!(self, Self::Unauthorized | Self::ServerReplaced)
+	}
+
 	pub fn describe(self) -> &'static str {
 		match self {
 			Self::Connecting => "Connecting to the server.",
@@ -170,10 +239,10 @@ impl Connection {
 				"Disconnected. Retrying. Check that the server is running and reachable."
 			}
 			Self::Unauthorized => {
-				"This device is no longer authorized. The server may have revoked it."
+				"This device is no longer authorized. The server may have revoked it or been reset. To reconnect, choose Server, then Pair again."
 			}
 			Self::ServerReplaced => {
-				"The server's history was replaced, so sync stopped. History on this device is unchanged."
+				"The server's history was replaced, so sync stopped. History on this device is unchanged. To reconnect, choose Server, then Pair again."
 			}
 			Self::Failed => "Sync stopped because of an error. Restart AirClip to try again.",
 			Self::Stopped => "Sync is stopped.",
