@@ -9,6 +9,12 @@ cargo test --workspace
 cargo build --workspace --release
 ```
 
+CI does not run on pushes or pull requests. Start it from the repository's Actions tab, or:
+
+```sh
+gh workflow run Rust --ref main
+```
+
 ## Status
 
 - On Windows (`x86_64-pc-windows-msvc`, Rust 1.99.1), these checks have passed with the tests run using `--test-threads=1`.
