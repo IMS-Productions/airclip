@@ -5,8 +5,10 @@ use crate::{
 	session, ui,
 };
 use airclip_core::{AdminSession, Pairing, ServerAddress, ServerError};
-use airclip_protocol::DEFAULT_PORT;
 use wxdragon::prelude::*;
+
+/// The TLS proxy's port, not the server's plain-HTTP `DEFAULT_PORT`.
+const HTTPS_PORT: u16 = 443;
 
 pub struct Configured {
 	pub pairing: Pairing,
@@ -16,7 +18,7 @@ pub struct Configured {
 /// Returns `None` if the user cancels. The host and port survive every retry and "Back".
 pub fn run(parent: &dyn WxWidget) -> Option<Configured> {
 	let mut host = String::new();
-	let mut port = DEFAULT_PORT.to_string();
+	let mut port = HTTPS_PORT.to_string();
 	loop {
 		let (server, password_set, entered_host, entered_port) = connect(parent, &host, &port)?;
 		(host, port) = (entered_host, entered_port);
