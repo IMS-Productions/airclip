@@ -30,5 +30,5 @@ You supply the clipboard adapter. Sync never writes the clipboard.
 - Hold notifications that arrive during a write, and pass them to `observe(text, event)` after `copy_to()` returns.
 - Keep an observation until the core accepts it.
 - Revisions must increase for the life of the process. A revision takes precedence over a marker.
-- Without revisions, pass the `ClipboardWrite` marker only for AirClip's own writes. Without either, the adapter must recognize its own write events.
-- Identical text is never treated as AirClip's own write.
+- Without revisions, pass the `ClipboardWrite` marker only for airclip's own writes. Without either, the adapter must recognize its own write events.
+- Identical text is never treated as airclip's own write.

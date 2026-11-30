@@ -6,9 +6,9 @@ The history list shows entries oldest first, opening on the newest: the name if 
 
 ## What gets captured
 
-On Windows and macOS, text you copy while AirClip runs is added to history and synced. Linux builds do not capture.
+On Windows and macOS, text you copy while airclip runs is added to history and synced. Linux builds do not capture.
 
-AirClip skips:
+airclip skips:
 
 - whatever was on the clipboard before it started
 - text over 1 MiB, which it announces
@@ -29,14 +29,14 @@ Copying or showing a locked entry asks for the password. The entry stays locked,
 
 - A forgotten password cannot be recovered, and a lock cannot be removed. To change the password, copy the text out, delete the entry, and save it again.
 - Names, times, and device names are not encrypted.
-- Erasing the readable text covers AirClip's databases, not backups, clipboards, other programs, other entries with the same text, or blocks an SSD has not reclaimed.
+- Erasing the readable text covers airclip's databases, not backups, clipboards, other programs, other entries with the same text, or blocks an SSD has not reclaimed.
 - Anyone with a copy of a database can guess passwords offline, so choose a strong one.
 
 ## New devices
 
-When another device pairs with the server, AirClip announces its name to the screen reader.
+When another device pairs with the server, airclip announces its name to the screen reader.
 
-Announcements go through [live-region](https://github.com/accessware/live-region). Without a screen reader they are silent, and they may not be heard while AirClip is hidden or in the background.
+Announcements go through [live-region](https://github.com/accessware/live-region). Without a screen reader they are silent, and they may not be heard while airclip is hidden or in the background.
 
 ## Pairing again
 
@@ -55,11 +55,11 @@ Several entries arriving together share one sound. A device's first download mak
 
 ## Tray
 
-**File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) hides AirClip while it keeps capturing and syncing. Bring it back from the tray or menu bar icon, whose menu also has Exit. On macOS the Dock icon works too. Closing the window quits.
+**File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) hides airclip while it keeps capturing and syncing. Bring it back from the tray or menu bar icon, whose menu also has Exit. On macOS the Dock icon works too. Closing the window quits.
 
 ## Settings
 
-- `AIRCLIP_CA_FILE`: the PEM file of a private CA. Set it before the first launch; it is saved with the pairing. Apps opened from Finder do not see your shell's variables, so make that first launch from a terminal: `AirClip.app/Contents/MacOS/airclip`.
+- `AIRCLIP_CA_FILE`: the PEM file of a private CA. Set it before the first launch; it is saved with the pairing. Apps opened from Finder do not see your shell's variables, so make that first launch from a terminal: `airclip.app/Contents/MacOS/airclip`.
 - `AIRCLIP_DATA_DIR`: where the client keeps its data. On Linux the default is `$XDG_DATA_HOME/airclip`, or `~/.local/share/airclip`.
 
 ## Limits

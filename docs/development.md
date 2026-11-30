@@ -19,7 +19,7 @@ gh workflow run Rust --ref main
 
 ## macOS app
 
-On a Mac, this builds `target/release/AirClip.app` for the Mac's own architecture:
+On a Mac, this builds `target/release/airclip.app` for the Mac's own architecture:
 
 ```sh
 cargo xtask bundle
@@ -27,7 +27,7 @@ cargo xtask bundle
 
 The app is signed ad hoc, which is enough to run it on the Mac that built it. Set `MACOS_SIGN_IDENTITY` to sign with a Developer ID certificate instead.
 
-To build a notarized disk image, `target/release/AirClip-<version>-<arch>.dmg`:
+To build a notarized disk image, `target/release/airclip-<version>-<arch>.dmg`:
 
 ```sh
 cargo xtask release
@@ -43,6 +43,22 @@ It needs `MACOS_SIGN_IDENTITY` (a Developer ID Application certificate's name, o
 - [CI](../.github/workflows/ci.yml) passed on Linux, Windows, and macOS for commit `8796f99`; later changes have no completed CI run.
 - The [iOS app](ios.md) has been built for devices and the simulator with Xcode 27, and run only on the simulator. It has no committed UI tests.
 - Android builds are unverified. They need their target standard libraries and the NDK.
+
+## iOS builds with fastlane
+
+Install [fastlane](https://fastlane.tools) and XcodeGen, then run these in `ios/`:
+
+```sh
+fastlane device                # build, install and launch on a plugged-in iPhone
+fastlane device device:UDID    # choose one of several
+fastlane beta                  # archive and upload to TestFlight
+```
+
+Signing is Xcode's automatic signing. The lanes default to the project's team and bundle identifier; to use your own, set `APPLE_TEAM_ID` and `APP_IDENTIFIER`. `device` needs your Apple account signed in to Xcode.
+
+`beta` needs an App Store Connect API key: `APPSTORE_API_KEY_PATH` (the full path to the `.p8` file), `APPSTORE_API_KEY_ID` and `APPSTORE_API_ISSUER_ID`, in your shell or in the repository's `.env`. Never commit these.
+
+TestFlight uploads have not been tried. Before one can succeed, the app needs an App Store Connect record.
 
 ## Testing the iOS app
 
