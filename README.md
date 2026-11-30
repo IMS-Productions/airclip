@@ -1,6 +1,6 @@
 # airclip
 
-AirClip is a self-hosted, shared history of the plain text you copy. A server you run keeps the history, and your devices sync it over HTTPS. Use it when you want to copy something on one computer and find it later on another.
+airclip is a self-hosted, shared clipboard history for macOS, Windows, and iOS. A server you run keeps the history, and your devices sync it over HTTPS. Use it when you want to copy something on one device and find it later on another.
 
 - Captures copied text on Windows and macOS. Linux builds show and copy history but do not capture.
 - Keeps working offline: copies are queued and uploaded when the server is reachable.
@@ -35,7 +35,7 @@ cd airclip
    cargo xtask bundle
    ```
 
-3. Open `target/release/AirClip.app`, or drag it into Applications.
+3. Open `target/release/airclip.app`, or drag it into Applications.
 
 `cargo build --release` builds only the bare executables, not the app. To make a signed and notarized disk image for other Macs, set up your Apple credentials and run `cargo xtask release`; see [macOS app](docs/development.md#macos-app). Builds are for the architecture of the Mac that makes them.
 
@@ -69,7 +69,7 @@ The desktop client also builds on Linux but does not capture copies. The [CI wor
 
 ### iOS
 
-The [iOS app](docs/ios.md) sets a device up and browses history. It does not capture or copy. Building it needs an Apple silicon Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
+The [iOS app](docs/ios.md) shows history and copies, renames, locks and deletes entries. iOS does not allow automatic capture; a Paste button adds the clipboard. Building it needs an Apple silicon Mac with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen):
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
@@ -114,13 +114,13 @@ These are in the **Clipboard** menu, also opened on an entry with the Applicatio
 | Lock the entry with a password | Ctrl+L (Command+L on macOS) |
 | Delete from every device, after a confirmation | Delete (on macOS, the key labelled Delete) |
 
-Double-clicking an entry also shows its contents. **File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) keeps AirClip running out of the way.
+Double-clicking an entry also shows its contents. **File > Minimize to tray** (Ctrl+M, Command+Shift+M on macOS) keeps airclip running out of the way.
 
 **A forgotten lock password cannot be recovered, and a lock cannot be removed.**
 
 ## More
 
-- [iOS app](docs/ios.md): screens, VoiceOver behavior, structure
+- [iOS app](docs/ios.md): screens, entry actions, VoiceOver behavior, structure
 - [Desktop client](docs/desktop.md): capture, pausing, locked entries, sounds, announcements, pairing again, tray, settings
 - [Server](docs/server.md): deployment, devices, passwords, upgrades, backups
 - [Development](docs/development.md): checks, macOS packaging, test status, headless client
