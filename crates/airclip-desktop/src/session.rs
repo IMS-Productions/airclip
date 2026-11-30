@@ -25,7 +25,7 @@ pub fn data_directory() -> Result<PathBuf> {
 	variable("AIRCLIP_DATA_DIR")
 		.or_else(|| variable("XDG_DATA_HOME").map(|path| path.join("airclip")))
 		.or_else(|| variable("HOME").map(|path| path.join(".local/share/airclip")))
-		.context("find a directory for AirClip data")
+		.context("find a directory for airclip data")
 }
 
 /// Returns `None` until this device has been paired.
@@ -78,7 +78,7 @@ fn device_name() -> String {
 		.iter()
 		.find_map(|variable| std::env::var(variable).ok())
 		.filter(|name| !name.trim().is_empty())
-		.unwrap_or_else(|| "AirClip desktop".into());
+		.unwrap_or_else(|| "airclip desktop".into());
 	name.retain(|character| !character.is_control());
 	while name.len() > MAX_DEVICE_NAME_BYTES {
 		name.pop();
@@ -236,7 +236,7 @@ impl Connection {
 			Self::ServerReplaced => {
 				"The server's history was replaced, so sync stopped. History on this device is unchanged. To reconnect, choose Server, then Pair again."
 			}
-			Self::Failed => "Sync stopped because of an error. Restart AirClip to try again.",
+			Self::Failed => "Sync stopped because of an error. Restart airclip to try again.",
 			Self::Stopped => "Sync is stopped.",
 		}
 	}

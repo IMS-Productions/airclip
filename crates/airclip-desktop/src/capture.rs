@@ -55,7 +55,7 @@ impl Capture {
 		self.paused = paused;
 	}
 
-	/// Keeps a secret AirClip itself showed, such as a pairing code or a locked entry, out of
+	/// Keeps a secret airclip itself showed, such as a pairing code or a locked entry, out of
 	/// history.
 	pub fn ignore(&mut self, text: &str) {
 		let text = text.trim();

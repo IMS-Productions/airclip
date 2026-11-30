@@ -63,7 +63,7 @@ pub struct RejectedMutation {
 	pub reason: SyncError,
 }
 
-/// An opaque marker the platform adapter stores alongside AirClip's clipboard write.
+/// An opaque marker the platform adapter stores alongside airclip's clipboard write.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ClipboardWrite {
 	owner: Uuid,

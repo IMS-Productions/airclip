@@ -1,7 +1,17 @@
 /target/
-/.env
 *.sqlite*
 /ios/AirClip.xcodeproj/
 /ios/AirClip/Info.plist
 xcuserdata/
 .DS_Store
+# fastlane output and signing material
+/ios/build/
+/ios/fastlane/report.xml
+/ios/fastlane/README.md
+.env*
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+*.ipa
+*.dSYM.zip

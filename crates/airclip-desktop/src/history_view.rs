@@ -163,7 +163,7 @@ impl HistoryView {
 		self.0.capture.borrow_mut().set_paused(paused);
 	}
 
-	/// Keeps a secret AirClip itself handled out of history, however it gets copied.
+	/// Keeps a secret airclip itself handled out of history, however it gets copied.
 	pub fn ignore(&self, text: &str) {
 		self.0.capture.borrow_mut().ignore(text);
 	}
@@ -362,7 +362,7 @@ impl HistoryView {
 			written = clipboard::revision();
 			Ok(written)
 		});
-		// AirClip's own write, not a new copy.
+		// airclip's own write, not a new copy.
 		if let Some(revision) = written {
 			self.0.capture.borrow_mut().accept(revision);
 		}
@@ -438,7 +438,7 @@ impl HistoryView {
 			excerpt(&entry, EXCERPT_CHARS)
 		);
 		// OK and Cancel rather than Yes and No, so that Escape works.
-		let dialog = MessageDialog::builder(&self.0.frame, &message, "AirClip")
+		let dialog = MessageDialog::builder(&self.0.frame, &message, "airclip")
 			.with_style(
 				MessageDialogStyle::OK
 					| MessageDialogStyle::Cancel

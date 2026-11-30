@@ -12,6 +12,11 @@ struct EntryView: View {
 	@State private var unlocking = false
 	@State private var error: String?
 	@State private var failures = 0
+	@AccessibilityFocusState private var focus: Focus?
+
+	private enum Focus: Hashable {
+		case action(EntryAction), password
+	}
 
 	private var entry: Entry? {
 		model.entries.first { $0.id == id }
@@ -33,6 +38,18 @@ struct EntryView: View {
 					text = nil
 				}
 			}
+			.onChange(of: model.closedPrompt?.id) {
+				guard let closed = model.closedPrompt else { return }
+				model.closedPrompt = nil
+				let action: EntryAction = switch closed.kind {
+				case .rename: .rename
+				case .lock: .lock
+				case .copy: .copy
+				}
+				// Locking removes its own button.
+				let available = entry.map { EntryAction.available(for: $0).contains(action) } ?? false
+				focus = available ? .action(action) : .password
+			}
 	}
 
 	@ViewBuilder private var content: some View {
@@ -45,6 +62,13 @@ struct EntryView: View {
 							.foregroundStyle(.secondary)
 							.padding(.horizontal)
 					}
+					// Above the text, so they can be reached without reading through it.
+					ViewThatFits(in: .horizontal) {
+						HStack { actions(entry, text: text) }
+						VStack(alignment: .leading) { actions(entry, text: text) }
+					}
+					.buttonStyle(.bordered)
+					.padding([.horizontal, .top])
 					TextViewer(text: text, takesFocus: entry.isLocked)
 				}
 			} else {
@@ -60,11 +84,13 @@ struct EntryView: View {
 							SecureField("Entry password", text: $password)
 								.submitLabel(.go)
 								.onSubmit(unlock)
+								.accessibilityFocused($focus, equals: .password)
 						}
 						Button("Unlock", action: unlock)
 							.disabled(unlocking)
-						if unlocking {
-							ProgressView("Unlocking…")
+						WorkingRow(description: unlocking ? "Unlocking…" : nil)
+						Section {
+							actions(entry, text: nil)
 						}
 					} else if error == nil {
 						ProgressView("Opening entry…")
@@ -73,6 +99,17 @@ struct EntryView: View {
 			}
 		} else {
 			ContentUnavailableView("This entry was deleted", systemImage: "trash")
+				// It replaces whatever was being read, which VoiceOver does not say by itself.
+				.task { AccessibilityNotification.Announcement("This entry was deleted").post() }
+		}
+	}
+
+	private func actions(_ entry: Entry, text: String?) -> some View {
+		ForEach(EntryAction.available(for: entry), id: \.self) { action in
+			Button(action.title, role: action == .delete ? .destructive : nil) {
+				model.perform(action, on: entry, text: text)
+			}
+			.accessibilityFocused($focus, equals: .action(action))
 		}
 	}
 
@@ -104,24 +141,32 @@ private struct TextViewer: UIViewRepresentable {
 	let takesFocus: Bool
 
 	func makeUIView(context: Context) -> UITextView {
-		let view = UITextView()
+		let view = FocusingTextView()
+		view.takesFocus = takesFocus
 		view.isEditable = false
 		view.font = .preferredFont(forTextStyle: .body)
 		view.adjustsFontForContentSizeCategory = true
 		view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
 		view.text = text
-		if takesFocus {
-			// The password form was replaced; the view has to be on screen before it can take focus.
-			DispatchQueue.main.async {
-				UIAccessibility.post(notification: .layoutChanged, argument: view)
-			}
-		}
 		return view
 	}
 
 	func updateUIView(_ view: UITextView, context: Context) {
 		if view.text != text {
 			view.text = text
+		}
+	}
+}
+
+/// Takes VoiceOver focus once it is on screen, for when it replaces the password form.
+private final class FocusingTextView: UITextView {
+	var takesFocus = false
+
+	override func didMoveToWindow() {
+		super.didMoveToWindow()
+		if takesFocus && window != nil {
+			takesFocus = false
+			UIAccessibility.post(notification: .layoutChanged, argument: self)
 		}
 	}
 }

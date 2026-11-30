@@ -59,6 +59,9 @@ final class SetupModel {
 		await perform("Pairing this device…") {
 			let secret = try secret(for: method)
 			let credential = try await app.client.pair(checked, method: method, secret: secret, deviceName: UIDevice.current.name)
+			if method == .code {
+				Sound.paired.play()
+			}
 			if isPairingAgain {
 				try await app.finishPairingAgain(credential)
 			} else {

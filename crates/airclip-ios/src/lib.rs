@@ -37,7 +37,7 @@ pub unsafe extern "C" fn airclip_call(
 			.map_err(|_| anyhow::anyhow!("the request was not understood"))?;
 		request::handle(&client.state, request)
 	}))
-	.unwrap_or_else(|_| Err(anyhow::anyhow!("AirClip stopped unexpectedly")));
+	.unwrap_or_else(|_| Err(anyhow::anyhow!("airclip stopped unexpectedly")));
 	// JSON escapes NUL, so the reply cannot contain one.
 	CString::new(request::reply(reply)).map_or(std::ptr::null_mut(), CString::into_raw)
 }

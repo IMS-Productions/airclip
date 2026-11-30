@@ -43,12 +43,25 @@ struct SyncReport: Decodable, Sendable {
 	let reason: String?
 	/// Changes whenever stored history does.
 	let revision: UInt64
+	/// Changes not yet accepted by the server.
+	let pending: Int
+	/// News, each reported once.
+	let added: Bool
+	let deleted: Bool
+	let paired: [String]
+}
+
+struct PairingCode: Decodable, Sendable {
+	let code: String
+	let expiresIn: Int
 }
 
 struct CoreError: LocalizedError, Decodable {
 	enum Kind: String, Decodable {
 		case alreadySetUp = "already_set_up"
 		case notSetUp = "not_set_up"
+		/// The master password is needed.
+		case signIn = "sign_in"
 		case other
 	}
 
@@ -103,6 +116,27 @@ final class AirClipClient: @unchecked Sendable {
 		try await value(Request(op: "text", id: id, password: password))
 	}
 
+	func capture(_ text: String) async throws {
+		try await run(Request(op: "capture", text: text))
+	}
+
+	func delete(id: String) async throws {
+		try await run(Request(op: "delete", id: id))
+	}
+
+	func rename(id: String, name: String) async throws {
+		try await run(Request(op: "rename", id: id, name: name))
+	}
+
+	func lock(id: String, password: String) async throws {
+		try await run(Request(op: "lock", id: id, password: password))
+	}
+
+	/// Without a password, uses an earlier sign-in.
+	func pairingCode(password: String?, create: Bool) async throws -> PairingCode {
+		try await value(Request(op: "pairing_code", password: password, create: create))
+	}
+
 	private struct Request: Encodable, Sendable {
 		let op: String
 		var server: Server?
@@ -115,6 +149,9 @@ final class AirClipClient: @unchecked Sendable {
 		var repaired: Bool?
 		var id: String?
 		var password: String?
+		var text: String?
+		var name: String?
+		var create: Bool?
 	}
 
 	private struct Failure: Decodable {
@@ -142,7 +179,7 @@ final class AirClipClient: @unchecked Sendable {
 		let reply: Data = try await withCheckedThrowingContinuation { continuation in
 			DispatchQueue.global(qos: .userInitiated).async { [self] in
 				guard let pointer = airclip_call(handle, encoded) else {
-					continuation.resume(throwing: CoreError(kind: .other, message: "AirClip did not reply."))
+					continuation.resume(throwing: CoreError(kind: .other, message: "airclip did not reply."))
 					return
 				}
 				defer { airclip_free_string(pointer) }

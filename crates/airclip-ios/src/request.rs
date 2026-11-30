@@ -1,7 +1,9 @@
 use airclip_core::{
-	Clip, Core, Pairing, ServerAddress, ServerError, SyncHandle, SyncStatus, excerpt,
+	AdminSession, Clip, Core, Pairing, ServerAddress, ServerError, SyncHandle, SyncStatus, excerpt,
 };
-use airclip_protocol::{MAX_DEVICE_NAME_BYTES, MIN_PASSWORD_CHARS, acceptable_new_password};
+use airclip_protocol::{
+	MAX_DEVICE_NAME_BYTES, MAX_TEXT_BYTES, MIN_PASSWORD_CHARS, acceptable_new_password,
+};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,6 +49,32 @@ pub enum Request {
 		id: Uuid,
 		#[serde(default)]
 		password: String,
+	},
+	/// Adds text to history, to be uploaded when sync can.
+	Capture {
+		text: String,
+	},
+	Delete {
+		id: Uuid,
+	},
+	/// A blank name removes the name.
+	Rename {
+		id: Uuid,
+		name: String,
+	},
+	/// Slow by design. There is no way back and no password recovery.
+	Lock {
+		id: Uuid,
+		password: String,
+	},
+	/// A code that pairs another device. Without a password, uses the session from an earlier
+	/// sign-in, and fails with `sign_in` if there is none.
+	PairingCode {
+		#[serde(default)]
+		password: Option<String>,
+		/// Sets the password first, on a server that has none.
+		#[serde(default)]
+		create: bool,
 	},
 	Close,
 }
@@ -104,10 +132,24 @@ impl std::fmt::Display for PasswordTaken {
 
 impl std::error::Error for PasswordTaken {}
 
+/// There is no usable admin session, so the master password is needed.
+#[derive(Debug)]
+struct SignInNeeded;
+
+impl std::fmt::Display for SignInNeeded {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter.write_str("Enter the master password.")
+	}
+}
+
+impl std::error::Error for SignInNeeded {}
+
 #[derive(Default)]
 pub struct State {
 	core: Option<Core>,
 	sync: Option<SyncHandle>,
+	/// Held in memory only. It outlives `close`, so pairing again keeps it.
+	admin: Option<AdminSession>,
 }
 
 impl State {
@@ -135,6 +177,8 @@ pub fn reply(result: Result<Value>) -> String {
 				"already_set_up"
 			} else if server == Some(&ServerError::NotSetUp) {
 				"not_set_up"
+			} else if error.is::<SignInNeeded>() {
+				"sign_in"
 			} else {
 				"other"
 			};
@@ -169,7 +213,10 @@ pub fn handle(state: &Mutex<State>, request: Request) -> Result<Value> {
 			secret,
 			device_name,
 		} => {
-			let pairing = pair(&server.address()?, method, &secret, trimmed(device_name))?;
+			let (pairing, admin) = pair(&server.address()?, method, &secret, trimmed(device_name))?;
+			if admin.is_some() {
+				lock(state)?.admin = admin;
+			}
 			Value::String(serde_json::to_string(&pairing)?)
 		}
 		Request::Open {
@@ -209,12 +256,23 @@ pub fn handle(state: &Mutex<State>, request: Request) -> Result<Value> {
 		}
 		Request::Poll => {
 			let state = lock(state)?;
-			let status = state
-				.sync
-				.as_ref()
-				.map_or(SyncStatus::Stopped, SyncHandle::status);
-			let (status, reason) = describe(status);
-			json!({ "status": status, "reason": reason, "revision": state.core()?.revision()? })
+			let core = state.core()?;
+			let sync = state.sync.as_ref();
+			let (status, reason) = describe(sync.map_or(SyncStatus::Stopped, SyncHandle::status));
+			// Each of these is reported once.
+			let changes = sync.map(SyncHandle::take_changes).unwrap_or_default();
+			let paired = sync
+				.map(SyncHandle::take_paired_devices)
+				.unwrap_or_default();
+			json!({
+				"status": status,
+				"reason": reason,
+				"revision": core.revision()?,
+				"pending": core.pending_count()?,
+				"added": changes.added,
+				"deleted": changes.deleted,
+				"paired": paired,
+			})
 		}
 		Request::History => {
 			let core = lock(state)?.core()?;
@@ -225,6 +283,32 @@ pub fn handle(state: &Mutex<State>, request: Request) -> Result<Value> {
 			let core = lock(state)?.core()?;
 			Value::String(core.unlock_text(id, &password)?)
 		}
+		Request::Capture { text } => {
+			if text.is_empty() {
+				bail!("The clipboard has no text.");
+			}
+			if text.len() > MAX_TEXT_BYTES {
+				bail!("Copied text is too large for history.");
+			}
+			lock(state)?.core()?.capture(text)?;
+			Value::Null
+		}
+		Request::Delete { id } => {
+			lock(state)?.core()?.delete(id)?;
+			Value::Null
+		}
+		Request::Rename { id, name } => {
+			lock(state)?.core()?.rename(id, &name)?;
+			Value::Null
+		}
+		Request::Lock { id, password } => {
+			require_new_password(&password)?;
+			// Released first: deriving the key is deliberately slow.
+			let core = lock(state)?.core()?;
+			core.lock_entry(id, &password)?;
+			Value::Null
+		}
+		Request::PairingCode { password, create } => pairing_code(state, password, create)?,
 		Request::Close => {
 			lock(state)?.close()?;
 			Value::Null
@@ -245,25 +329,56 @@ fn trimmed(mut device_name: String) -> String {
 	device_name
 }
 
+fn require_new_password(password: &str) -> Result<()> {
+	if !acceptable_new_password(password) {
+		bail!("Use a password of at least {MIN_PASSWORD_CHARS} characters.");
+	}
+	Ok(())
+}
+
+fn create_password(server: &ServerAddress, password: &str) -> Result<AdminSession> {
+	require_new_password(password)?;
+	Ok(server
+		.create_master_password(password)?
+		.ok_or(PasswordTaken)?)
+}
+
 fn pair(
 	server: &ServerAddress,
 	method: Method,
 	secret: &str,
 	device_name: String,
-) -> Result<Pairing> {
+) -> Result<(Pairing, Option<AdminSession>)> {
 	let admin = match method {
-		Method::Code => return server.pair(secret.trim().into(), device_name),
+		Method::Code => return Ok((server.pair(secret.trim().into(), device_name)?, None)),
 		Method::Password => server.log_in(secret)?,
-		Method::NewPassword => {
-			if !acceptable_new_password(secret) {
-				bail!("Use a password of at least {MIN_PASSWORD_CHARS} characters.");
-			}
-			server
-				.create_master_password(secret)?
-				.ok_or(PasswordTaken)?
-		}
+		Method::NewPassword => create_password(server, secret)?,
 	};
-	server.pair(admin.pairing_code()?.code, device_name)
+	let pairing = server.pair(admin.pairing_code()?.code, device_name)?;
+	Ok((pairing, Some(admin)))
+}
+
+fn pairing_code(state: &Mutex<State>, password: Option<String>, create: bool) -> Result<Value> {
+	let (core, saved) = {
+		let state = lock(state)?;
+		(state.core()?, state.admin.clone())
+	};
+	let admin = match password {
+		Some(password) if create => create_password(&core.server_address()?, &password)?,
+		Some(password) => core.server_address()?.log_in(&password)?,
+		None => saved.ok_or(SignInNeeded)?,
+	};
+	match admin.pairing_code() {
+		Ok(issued) => {
+			lock(state)?.admin = Some(admin);
+			Ok(json!({ "code": issued.code, "expires_in": issued.expires_in.as_secs() }))
+		}
+		Err(error) if error.downcast_ref() == Some(&ServerError::SessionExpired) => {
+			lock(state)?.admin = None;
+			Err(SignInNeeded.into())
+		}
+		Err(error) => Err(error),
+	}
 }
 
 fn describe(status: SyncStatus) -> (&'static str, Option<String>) {

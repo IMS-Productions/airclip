@@ -1,0 +1,4 @@
+# This repository is public: no Apple ID or keys here. To sign with your own team, set
+# APPLE_TEAM_ID and APP_IDENTIFIER in the environment or in the repository's .env.
+app_identifier(ENV["APP_IDENTIFIER"] || "com.ims-productions.airclip")
+team_id(ENV["APPLE_TEAM_ID"] || "6VX9ZE9646")

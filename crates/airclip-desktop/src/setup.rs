@@ -34,8 +34,8 @@ fn connect(
 	port: &str,
 ) -> Option<(ServerAddress, bool, String, String)> {
 	let form = Form {
-		title: "Connect to AirClip server",
-		intro: "Enter the address of your AirClip server. It must be reachable over HTTPS.",
+		title: "Connect to airclip server",
+		intro: "Enter the address of your airclip server. It must be reachable over HTTPS.",
 		fields: vec![
 			Field::text("Server &host:", host),
 			Field::text("Server &port:", port),

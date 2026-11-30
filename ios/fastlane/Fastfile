@@ -1,0 +1,102 @@
+require "json"
+require "tempfile"
+
+# The repository's .env, which Git ignores and `cargo xtask` also reads: one NAME=value per
+# line, without quotes. Variables already set in the shell win.
+dotenv = File.expand_path("../../.env", __dir__)
+if File.exist?(dotenv)
+	File.readlines(dotenv, chomp: true).each do |line|
+		name, value = line.split("=", 2)
+		ENV[name.strip] ||= value.strip unless value.nil? || line.start_with?("#")
+	end
+end
+
+default_platform(:ios)
+
+platform :ios do
+	# Lanes run in this directory's parent, ios/.
+	PROJECT = "AirClip.xcodeproj"
+	SCHEME = "AirClip"
+	BUILD = File.expand_path("../build", __dir__)
+
+	def team_id
+		CredentialsManager::AppfileConfig.try_fetch_value(:team_id)
+	end
+
+	def app_identifier
+		CredentialsManager::AppfileConfig.try_fetch_value(:app_identifier)
+	end
+
+	def generate_project
+		sh("cd .. && xcodegen generate")
+	end
+
+	# The UDID asked for, or the only phone there is to choose. A cable settles a tie.
+	def phone(requested)
+		return requested if requested
+
+		output = Tempfile.new(["devices", ".json"])
+		sh("xcrun devicectl list devices --json-output #{output.path.shellescape}", log: false)
+		phones = JSON.parse(File.read(output.path))["result"]["devices"].select do |device|
+			hardware = device["hardwareProperties"]
+			hardware["reality"] == "physical" && hardware["platform"] == "iOS"
+		end
+		wired = phones.select { |device| device["connectionProperties"]["transportType"] == "wired" }
+		phones = wired unless wired.empty?
+		return phones.first["hardwareProperties"]["udid"] if phones.size == 1
+
+		UI.user_error!("No iPhone found. Plug one in, unlock it and trust this Mac.") if phones.empty?
+		list = phones.map do |device|
+			"  #{device["hardwareProperties"]["marketingName"]}: device:#{device["hardwareProperties"]["udid"]}"
+		end
+		UI.user_error!("More than one iPhone. Choose one:\n#{list.join("\n")}")
+	end
+
+	desc "Build, install and launch on an iPhone. Option: device:UDID"
+	lane :device do |options|
+		udid = phone(options[:device])
+		generate_project
+		sh(
+			"xcodebuild", "-project", "../#{PROJECT}", "-scheme", SCHEME, "-configuration", "Debug",
+			"-destination", "id=#{udid}", "-derivedDataPath", BUILD,
+			"-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration",
+			"DEVELOPMENT_TEAM=#{team_id}", "PRODUCT_BUNDLE_IDENTIFIER=#{app_identifier}", "build"
+		)
+		sh("xcrun", "devicectl", "device", "install", "app", "--device", udid, "#{BUILD}/Build/Products/Debug-iphoneos/AirClip.app")
+		sh("xcrun", "devicectl", "device", "process", "launch", "--device", udid, app_identifier)
+	end
+
+	desc "Archive and upload to TestFlight"
+	lane :beta do
+		missing = %w[APPSTORE_API_KEY_PATH APPSTORE_API_KEY_ID APPSTORE_API_ISSUER_ID].select { |name| ENV[name].to_s.empty? }
+		UI.user_error!("Set #{missing.join(", ")} in the repository's .env. See docs/development.md.") unless missing.empty?
+
+		key_path = File.expand_path(ENV["APPSTORE_API_KEY_PATH"])
+		api_key = app_store_connect_api_key(
+			key_id: ENV["APPSTORE_API_KEY_ID"],
+			issuer_id: ENV["APPSTORE_API_ISSUER_ID"],
+			key_filepath: key_path
+		)
+		# Lets Xcode create and fetch the distribution certificate and profile with the same key.
+		signing = [
+			"-allowProvisioningUpdates",
+			"-authenticationKeyPath", key_path.shellescape,
+			"-authenticationKeyID", ENV["APPSTORE_API_KEY_ID"].shellescape,
+			"-authenticationKeyIssuerID", ENV["APPSTORE_API_ISSUER_ID"].shellescape,
+		].join(" ")
+
+		generate_project
+		build_app(
+			project: PROJECT,
+			scheme: SCHEME,
+			configuration: "Release",
+			export_method: "app-store",
+			export_options: { signingStyle: "automatic", teamID: team_id },
+			# A timestamp always increases, and nothing in the repository has to be edited.
+			xcargs: "#{signing} DEVELOPMENT_TEAM=#{team_id} PRODUCT_BUNDLE_IDENTIFIER=#{app_identifier} CURRENT_PROJECT_VERSION=#{Time.now.utc.strftime("%Y%m%d%H%M")}",
+			export_xcargs: signing,
+			output_directory: BUILD
+		)
+		upload_to_testflight(api_key: api_key, skip_waiting_for_build_processing: true)
+	end
+end

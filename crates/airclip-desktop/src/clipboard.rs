@@ -16,7 +16,7 @@ mod platform;
 pub use platform::{SUPPORTED, revision, set_private};
 use wxdragon::clipboard::Clipboard;
 
-/// Writes text and keeps it available after AirClip closes.
+/// Writes text and keeps it available after airclip closes.
 pub fn set(text: &str) -> bool {
 	let clipboard = Clipboard::get();
 	let stored = clipboard.set_text(text);

@@ -10,7 +10,11 @@ struct HistoryTable: UIViewRepresentable {
 	let entries: [Entry]
 	/// Shown as the only row when there are no entries.
 	let emptyText: String
+	/// A row to give VoiceOver focus, once, after a deletion or a closed form.
+	let entryToFocus: String?
 	let open: (String) -> Void
+	let perform: (EntryAction, Entry) -> Void
+	let focused: () -> Void
 	/// Read so that a change of text size updates the table.
 	@Environment(\.dynamicTypeSize) private var textSize
 
@@ -23,10 +27,24 @@ struct HistoryTable: UIViewRepresentable {
 		var entries: [String: Entry] = [:]
 		var emptyText = ""
 		var open: (String) -> Void = { _ in }
+		var perform: (EntryAction, Entry) -> Void = { _, _ in }
 		var rows: UITableViewDiffableDataSource<Int, String>?
 
 		func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
 			rows?.itemIdentifier(for: indexPath) == HistoryTable.emptyRow ? nil : indexPath
+		}
+
+		/// The long-press menu. Not swipe actions, which would list every action twice in
+		/// VoiceOver beside the row's own.
+		func tableView(_ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath, point: CGPoint) -> UIContextMenuConfiguration? {
+			guard let id = rows?.itemIdentifier(for: indexPath), let entry = entries[id] else { return nil }
+			return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
+				UIMenu(children: EntryAction.available(for: entry).map { action in
+					UIAction(title: action.title, image: UIImage(systemName: action.symbol), attributes: action == .delete ? .destructive : []) { _ in
+						self?.perform(action, entry)
+					}
+				})
+			})
 		}
 
 		func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -47,7 +65,16 @@ struct HistoryTable: UIViewRepresentable {
 		let coordinator = context.coordinator
 		coordinator.rows = UITableViewDiffableDataSource(tableView: table) { [weak coordinator] table, indexPath, id in
 			let cell = table.dequeueReusableCell(withIdentifier: Self.reuse, for: indexPath)
-			Self.configure(cell, entry: coordinator?.entries[id], emptyText: coordinator?.emptyText ?? "")
+			let entry = coordinator?.entries[id]
+			Self.configure(cell, entry: entry, emptyText: coordinator?.emptyText ?? "")
+			cell.accessibilityCustomActions = entry.map { entry in
+				EntryAction.available(for: entry).map { action in
+					UIAccessibilityCustomAction(name: action.title) { _ in
+						coordinator?.perform(action, entry)
+						return true
+					}
+				}
+			}
 			return cell
 		}
 		table.delegate = coordinator
@@ -57,7 +84,9 @@ struct HistoryTable: UIViewRepresentable {
 	func updateUIView(_ table: UITableView, context: Context) {
 		let coordinator = context.coordinator
 		coordinator.open = open
+		coordinator.perform = perform
 		guard let rows = coordinator.rows else { return }
+		defer { focus(table, rows) }
 
 		let height = Self.rowHeight()
 		if table.rowHeight != height {
@@ -102,6 +131,20 @@ struct HistoryTable: UIViewRepresentable {
 		if let anchor, let indexPath = rows.indexPath(for: anchor.id) {
 			table.layoutIfNeeded()
 			table.contentOffset.y = table.rectForRow(at: indexPath).minY - anchor.offset
+		}
+	}
+
+	private func focus(_ table: UITableView, _ rows: UITableViewDiffableDataSource<Int, String>) {
+		guard let entryToFocus, let indexPath = rows.indexPath(for: entryToFocus) else { return }
+		table.layoutIfNeeded()
+		let cell = table.cellForRow(at: indexPath)
+		let done = focused
+		// After this update: state cannot change during it.
+		Task { @MainActor in
+			if let cell {
+				UIAccessibility.post(notification: .layoutChanged, argument: cell)
+			}
+			done()
 		}
 	}
 

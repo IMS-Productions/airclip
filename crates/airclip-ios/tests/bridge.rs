@@ -17,6 +17,14 @@ use std::{
 
 const PASSWORD: &str = "correct horse battery";
 
+fn other_has(other: &Core, wanted: impl Fn(&[airclip_core::Clip]) -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while !wanted(&other.history().unwrap()) {
+		assert!(Instant::now() < deadline, "the other device never matched");
+		std::thread::sleep(Duration::from_millis(50));
+	}
+}
+
 struct Client(*mut AirClip);
 
 impl Client {
@@ -208,7 +216,59 @@ fn exercise(store: &Store, url: &str, pem: &str) -> Result<()> {
 	assert_eq!(rows[0]["preview"], "after pairing again");
 	assert_eq!(rows[3]["preview"], "first");
 
+	// Editing from the phone reaches the other device.
+	client.ok(json!({"op": "capture", "text": "from the phone"}));
+	assert_eq!(
+		client.error(json!({"op": "capture", "text": ""})),
+		"The clipboard has no text."
+	);
+	assert!(
+		client
+			.error(json!({"op": "capture", "text": "x".repeat(1024 * 1024 + 1)}))
+			.contains("too large")
+	);
+	let rows = client.history_when(|rows| rows.len() == 5 && rows[0]["local"] == false)?;
+	let mine = rows[0]["id"].clone();
+	client.ok(json!({"op": "rename", "id": mine, "name": "  Mine  "}));
+	assert!(
+		client
+			.error(json!({"op": "lock", "id": mine, "password": "short"}))
+			.contains("at least")
+	);
+	client.ok(json!({"op": "lock", "id": mine, "password": "phone password"}));
+	let rows = client.history_when(|rows| rows[0]["preview"].is_null())?;
+	assert_eq!(rows[0]["name"], "Mine");
+	other_has(&other, |clips| {
+		clips
+			.iter()
+			.any(|clip| clip.name.as_deref() == Some("Mine") && clip.content.text().is_none())
+	});
+	client.ok(json!({"op": "delete", "id": mine}));
+	client.history_when(|rows| rows.len() == 4)?;
+	other_has(&other, |clips| clips.len() == 4);
+
+	// A client that did not sign in with the password has to before it can issue a code.
 	client.ok(json!({"op": "close"}));
+	let fresh = Client(airclip_new());
+	fresh.ok(open(&replacement, false, false));
+	fresh.ok(json!({"op": "start"}));
+	fresh.history_when(|rows| rows.len() == 4)?;
+	assert_eq!(
+		fresh.send(json!({"op": "pairing_code"}))["error"]["kind"],
+		"sign_in"
+	);
+	let issued = fresh.ok(json!({"op": "pairing_code", "password": PASSWORD}));
+	let code = issued["code"].as_str().context("code")?;
+	assert_eq!(code.len(), 6);
+	other_address.pair(code.into(), "tablet".into())?;
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while fresh.ok(json!({"op": "poll"}))["paired"] != json!(["tablet"]) {
+		assert!(Instant::now() < deadline, "the pairing was never reported");
+		std::thread::sleep(Duration::from_millis(50));
+	}
+	// The session is kept for the next code.
+	fresh.ok(json!({"op": "pairing_code"}));
+	fresh.ok(json!({"op": "close"}));
 	let token = serde_json::from_str::<Value>(replacement.as_str().context("credential")?)?;
 	assert!(!on_disk(
 		&history,

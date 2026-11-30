@@ -86,7 +86,7 @@ fn bundle() -> Result<PathBuf> {
 		.ok_or("cannot find the target directory")?;
 	let release = target.join("release");
 	let app = macos::MacApp {
-		name: "AirClip",
+		name: "airclip",
 		identifier: "com.ims-productions.airclip",
 		executable: "airclip",
 		version: env!("CARGO_PKG_VERSION"),
@@ -117,7 +117,7 @@ fn release() -> Result<()> {
 		.ok_or("set APPSTORE_API_KEY_BASE64, APPSTORE_API_KEY_ID and APPSTORE_API_ISSUER_ID")?;
 	let bundle = bundle()?;
 	let image = bundle.with_file_name(format!(
-		"AirClip-{}-{}.dmg",
+		"airclip-{}-{}.dmg",
 		env!("CARGO_PKG_VERSION"),
 		host_arch_suffix()
 	));

@@ -33,7 +33,7 @@ struct SetupView: View {
 					WorkingRow(description: model.working)
 				}
 			}
-			.navigationTitle("Connect to AirClip")
+			.navigationTitle("Connect to airclip")
 			.navigationDestination(isPresented: $model.showsPairing) {
 				PairView(model: model)
 			}
@@ -157,7 +157,7 @@ struct ErrorRow: View {
 	}
 }
 
-private struct WorkingRow: View {
+struct WorkingRow: View {
 	let description: String?
 
 	var body: some View {

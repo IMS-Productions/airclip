@@ -1,5 +1,5 @@
-import Foundation
 import Observation
+import UIKit
 
 /// Where sync stands, as the history screen reports it.
 enum SyncState: Equatable {
@@ -40,12 +40,53 @@ final class AppModel {
 	/// Counts completed pairings, so the history screen can move focus after one.
 	private(set) var pairings = 0
 	var pairingAgain: SetupModel?
+	/// The latest settled sync state. Passing states are skipped, so reconnecting with the same
+	/// result, as on returning to the app, is not news.
+	private(set) var outcome: SyncState?
+	var prompt: EntryPrompt? {
+		didSet {
+			if let prompt {
+				shownPrompt = prompt
+			}
+		}
+	}
+	/// The form that is open or was last open.
+	var shownPrompt: EntryPrompt?
+	/// A form that closed over the entry screen, which still has to take focus back.
+	var closedPrompt: EntryPrompt?
+	/// What the open form did, said once it has closed.
+	var promptResult: String?
+	/// Waiting for the delete to be confirmed.
+	var deleting: Entry?
+	var actionError: String?
+	/// The row the history list should give VoiceOver focus, once.
+	var entryToFocus: String?
 
 	let client = AirClipClient()
 	private var credential: String?
 	private var revision: UInt64?
 	private var syncTask: Task<Void, Never>?
 	private var inForeground = true
+	private var pending = 0
+	private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+	/// Text airclip itself revealed, such as a locked entry or a one-time code. Memory only.
+	private var secrets: Set<String> = []
+
+	func keepOut(_ text: String) {
+		secrets.insert(text.trimmingCharacters(in: .whitespacesAndNewlines))
+	}
+
+	func isKeptOut(_ text: String) -> Bool {
+		secrets.contains(text.trimmingCharacters(in: .whitespacesAndNewlines))
+	}
+
+	func reload() async {
+		do {
+			entries = try await client.history()
+		} catch {
+			historyError = "Could not read history. \(error.localizedDescription)"
+		}
+	}
 
 	func launch() async {
 		screen = .opening
@@ -115,8 +156,38 @@ final class AppModel {
 	func setForeground(_ foreground: Bool) {
 		guard foreground != inForeground else { return }
 		inForeground = foreground
-		if screen == .history {
-			restartSync(running: foreground)
+		guard screen == .history else { return }
+		if foreground {
+			restartSync(running: true)
+		} else {
+			finishUploads()
+		}
+	}
+
+	/// Gives something just pasted a few seconds to upload before sync stops.
+	private func finishUploads() {
+		endBackgroundTask()
+		backgroundTask = UIApplication.shared.beginBackgroundTask { [weak self] in
+			self?.restartSync(running: false)
+			self?.endBackgroundTask()
+		}
+		Task {
+			for _ in 0..<20 {
+				try? await Task.sleep(for: .milliseconds(500))
+				if inForeground || pending == 0 { break }
+			}
+			if !inForeground {
+				restartSync(running: false)
+				await syncTask?.value
+				endBackgroundTask()
+			}
+		}
+	}
+
+	private func endBackgroundTask() {
+		if backgroundTask != .invalid {
+			UIApplication.shared.endBackgroundTask(backgroundTask)
+			backgroundTask = .invalid
 		}
 	}
 
@@ -130,6 +201,7 @@ final class AppModel {
 		credential = new
 		revision = nil
 		sync = .connecting
+		outcome = nil
 		historyError = nil
 		entries = try await client.history()
 	}
@@ -168,7 +240,24 @@ final class AppModel {
 				revision = report.revision
 			}
 			sync = sync.next(report)
+			pending = report.pending
 			historyError = nil
+			// Once per poll, so catching up does not sound once per entry.
+			if report.added {
+				Sound.newEntry.play()
+			}
+			if report.deleted {
+				Sound.deleted.play()
+			}
+			if !report.paired.isEmpty {
+				announce("New device paired: \(report.paired.joined(separator: ", ")).")
+			}
+			if sync != outcome && sync != .connecting && sync != .syncing && sync != .stopped {
+				outcome = sync
+				if sync == .connected {
+					Sound.connected.play()
+				}
+			}
 		} catch {
 			historyError = "Could not read history. \(error.localizedDescription)"
 		}

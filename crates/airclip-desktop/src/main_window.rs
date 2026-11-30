@@ -23,8 +23,8 @@ const TRAY_ITEM: &str = if cfg!(target_os = "macos") {
 } else {
 	"Minimize to &tray\tCtrl+M"
 };
-const TITLE: &str = "AirClip";
-const PAUSED_TITLE: &str = "AirClip (history paused)";
+const TITLE: &str = "airclip";
+const PAUSED_TITLE: &str = "airclip (history paused)";
 const POLL_MILLISECONDS: i32 = 200;
 const START_DELAY_MILLISECONDS: i32 = 50;
 
@@ -104,7 +104,7 @@ pub fn open(directory: PathBuf) {
 			Err(error) => {
 				ui::show_error(
 					&window.frame,
-					&format!("AirClip could not start. {error:#}"),
+					&format!("airclip could not start. {error:#}"),
 				);
 				window.frame.close(true);
 			}
