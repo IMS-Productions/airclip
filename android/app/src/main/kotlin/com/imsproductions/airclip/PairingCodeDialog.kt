@@ -129,7 +129,7 @@ fun PairingCodeDialog(model: AppModel, onClose: () -> Unit) {
 				Step.Expired -> {
 					Text(expired)
 					// The code that had focus is gone.
-					OutlinedButton(onClick = ::request, enabled = !working, modifier = Modifier.takesFocus(true)) {
+					OutlinedButton(onClick = ::request, enabled = !working, modifier = Modifier.takesFocus(true, interactive = true)) {
 						Text(stringResource(R.string.generate_new_code))
 					}
 				}

@@ -8,6 +8,7 @@
 	<string name="close">Close</string>
 	<string name="ok">OK</string>
 	<string name="try_again">Try again</string>
+	<string name="error_title">Error</string>
 	<string name="error_spoken">Error: %1$s</string>
 	<string name="passwords_differ">The passwords do not match.</string>
 	<string name="master_password">Master password</string>

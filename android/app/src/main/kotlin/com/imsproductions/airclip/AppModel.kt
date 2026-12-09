@@ -102,15 +102,24 @@ class AppModel(private val app: Application) {
 	/** Set by a completed pairing, so the history screen moves focus to the status once. */
 	var statusToFocus by mutableStateOf(false)
 	var pairingAgain by mutableStateOf<SetupModel?>(null)
+		private set
+	/** Set when pairing again is cancelled, so its button takes focus back. */
+	var pairAgainToFocus by mutableStateOf(false)
+	/** Set when an error about pasting closes, so the Paste button takes focus back. */
+	var pasteToFocus by mutableStateOf(false)
 	/** The entry screen that is open. */
 	var openEntry by mutableStateOf<String?>(null)
 	var prompt by mutableStateOf<EntryPrompt?>(null)
 		private set
-	/** A form that closed over the entry screen, which still has to take focus back. */
-	var closedPrompt by mutableStateOf<EntryPrompt?>(null)
+	/** The action whose form or dialog closed over the entry screen, which still has to take focus back. */
+	var closedAction by mutableStateOf<EntryAction?>(null)
 	/** Waiting for the delete to be confirmed. */
 	var deleting by mutableStateOf<Entry?>(null)
+		private set
 	var actionError by mutableStateOf<String?>(null)
+		private set
+	/** Where focus goes when the error closes. */
+	private var errorOrigin: (() -> Unit)? = null
 	/** The row the history list should give focus, once. */
 	var entryToFocus by mutableStateOf<String?>(null)
 
@@ -221,6 +230,11 @@ class AppModel(private val app: Application) {
 		} catch (error: CredentialStore.Failure) {
 			Screen.Failed(error.message.orEmpty())
 		}
+	}
+
+	fun cancelPairingAgain() {
+		pairingAgain = null
+		pairAgainToFocus = true
 	}
 
 	fun retrySync() {
@@ -357,7 +371,7 @@ class AppModel(private val app: Application) {
 					try {
 						copy(client.text(entry.id, ""), secret = false)
 					} catch (error: CoreException) {
-						actionError = string(R.string.copy_failed, error.message.orEmpty())
+						showError(string(R.string.copy_failed, error.message.orEmpty())) { returnFocus(entry, EntryAction.Copy) }
 					}
 				}
 			}
@@ -403,13 +417,35 @@ class AppModel(private val app: Application) {
 	fun closePrompt() {
 		val closed = prompt ?: return
 		prompt = null
-		if (openEntry == null) {
-			entryToFocus = closed.entry.id
-		} else {
-			closedPrompt = closed
-		}
+		returnFocus(closed.entry, closed.action)
 		promptResult?.let(::announce)
 		promptResult = null
+	}
+
+	/** To the entry's row, or to the action's button when the entry is open. */
+	private fun returnFocus(entry: Entry, action: EntryAction) {
+		if (openEntry == null) {
+			entryToFocus = entry.id
+		} else {
+			closedAction = action
+		}
+	}
+
+	fun cancelDelete() {
+		val entry = deleting ?: return
+		deleting = null
+		returnFocus(entry, EntryAction.Delete)
+	}
+
+	private fun showError(message: String, origin: () -> Unit) {
+		actionError = message
+		errorOrigin = origin
+	}
+
+	fun dismissError() {
+		actionError = null
+		errorOrigin?.invoke()
+		errorOrigin = null
 	}
 
 	fun closeEntry() {
@@ -419,11 +455,11 @@ class AppModel(private val app: Application) {
 
 	fun paste(text: String?) {
 		if (text.isNullOrEmpty()) {
-			actionError = string(R.string.clipboard_empty)
+			showError(string(R.string.clipboard_empty)) { pasteToFocus = true }
 			return
 		}
 		if (isKeptOut(text)) {
-			actionError = string(R.string.paste_refused)
+			showError(string(R.string.paste_refused)) { pasteToFocus = true }
 			return
 		}
 		scope.launch {
@@ -432,7 +468,7 @@ class AppModel(private val app: Application) {
 				reload()
 				announce(string(if (sync == SyncState.Connected) R.string.added else R.string.added_offline))
 			} catch (error: CoreException) {
-				actionError = error.message
+				showError(error.message.orEmpty()) { pasteToFocus = true }
 			}
 		}
 	}
@@ -453,7 +489,7 @@ class AppModel(private val app: Application) {
 				entryToFocus = neighbor
 				announce(string(R.string.deleted))
 			} catch (error: CoreException) {
-				actionError = string(R.string.delete_failed, error.message.orEmpty())
+				showError(string(R.string.delete_failed, error.message.orEmpty())) { entryToFocus = entry.id }
 			}
 		}
 	}

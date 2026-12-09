@@ -108,6 +108,8 @@ private fun ColumnScope.AddressContent(model: SetupModel) {
 		onValueChange = { model.host = it },
 		label = { Text(stringResource(R.string.host_label)) },
 		placeholder = { Text(stringResource(R.string.host_placeholder)) },
+		isError = model.errorField == SetupModel.Field.Host,
+		supportingText = model.fieldError(SetupModel.Field.Host)?.let { { Text(it) } },
 		singleLine = true,
 		keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, imeAction = ImeAction.Next),
 		modifier = Modifier.fillMaxWidth(),
@@ -147,6 +149,7 @@ fun ColumnScope.PairContent(model: SetupModel) {
 			value = model.password,
 			onValueChange = { model.password = it },
 			label = stringResource(R.string.master_password),
+			error = model.fieldError(SetupModel.Field.Password),
 			onSubmit = { model.pair(PairMethod.Password) },
 		)
 		Button(onClick = { model.pair(PairMethod.Password) }, enabled = model.working == null) {
@@ -157,11 +160,13 @@ fun ColumnScope.PairContent(model: SetupModel) {
 			value = model.password,
 			onValueChange = { model.password = it },
 			label = stringResource(R.string.new_master_password),
+			error = model.fieldError(SetupModel.Field.Password),
 		)
 		PasswordField(
 			value = model.confirmation,
 			onValueChange = { model.confirmation = it },
 			label = stringResource(R.string.confirm_master_password),
+			error = model.fieldError(SetupModel.Field.Confirmation),
 			onSubmit = { model.pair(PairMethod.NewPassword) },
 		)
 		Text(stringResource(R.string.no_master_password_note), style = MaterialTheme.typography.bodySmall)
@@ -173,7 +178,8 @@ fun ColumnScope.PairContent(model: SetupModel) {
 		value = model.code,
 		onValueChange = { model.code = it },
 		label = { Text(stringResource(R.string.one_time_code)) },
-		supportingText = { Text(stringResource(R.string.code_note)) },
+		supportingText = { Text(model.fieldError(SetupModel.Field.Code) ?: stringResource(R.string.code_note)) },
+		isError = model.errorField == SetupModel.Field.Code,
 		singleLine = true,
 		keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Go),
 		keyboardActions = KeyboardActions(onGo = { model.pair(PairMethod.Code) }),

@@ -67,12 +67,12 @@ fun EntryScreen(model: AppModel, id: String) {
 	LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
 		if (entry?.isLocked == true) text = null
 	}
-	LaunchedEffect(model.closedPrompt) {
-		val closed = model.closedPrompt ?: return@LaunchedEffect
-		model.closedPrompt = null
+	LaunchedEffect(model.closedAction) {
+		val closed = model.closedAction ?: return@LaunchedEffect
+		model.closedAction = null
 		// Locking removes its own button.
-		val available = entry != null && closed.action in EntryAction.available(entry)
-		if (available) focusAction = closed.action else focusPassword = true
+		val available = entry != null && closed in EntryAction.available(entry)
+		if (available) focusAction = closed else focusPassword = true
 	}
 
 	FormScreen(
@@ -99,7 +99,7 @@ fun EntryScreen(model: AppModel, id: String) {
 				onValueChange = { password = it },
 				label = stringResource(R.string.entry_password),
 				onSubmit = ::unlock,
-				modifier = Modifier.takesFocus(focusPassword, onFocused = { focusPassword = false }),
+				modifier = Modifier.takesFocus(focusPassword, interactive = true, onFocused = { focusPassword = false }),
 			)
 			Button(onClick = ::unlock, enabled = !unlocking) { Text(stringResource(R.string.unlock)) }
 			WorkingRow(if (unlocking) stringResource(R.string.unlocking) else null)
@@ -131,7 +131,7 @@ private fun Actions(entry: Entry, focus: EntryAction?, onFocused: () -> Unit, pe
 		EntryAction.available(entry).forEach { action ->
 			OutlinedButton(
 				onClick = { perform(action) },
-				modifier = Modifier.takesFocus(focus == action, onFocused = onFocused),
+				modifier = Modifier.takesFocus(focus == action, interactive = true, onFocused = onFocused),
 			) {
 				Text(stringResource(action.label))
 			}

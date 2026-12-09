@@ -26,6 +26,9 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 		private set
 	var error by mutableStateOf<String?>(null)
 		private set
+	/** The field the error is about, if it is about one. */
+	var errorField by mutableStateOf<Field?>(null)
+		private set
 	/** Counts failures, so a repeated message still takes focus. */
 	var failures by mutableStateOf(0)
 		private set
@@ -34,15 +37,22 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 
 	val isPairingAgain get() = saved != null
 
+	fun fieldError(field: Field): String? = error?.takeIf { errorField == field }
+
+	enum class Field { Host, Password, Confirmation, Code }
+
+	private class FieldFailure(val field: Field, message: String) : Exception(message)
+
 	fun clearError() {
 		error = null
+		errorField = null
 	}
 
 	fun connect() = perform(app.string(R.string.connecting_progress)) {
 		val target = if (saved != null) {
 			Server.Saved(saved)
 		} else {
-			if (host.isBlank()) fail(R.string.enter_host)
+			if (host.isBlank()) fail(R.string.enter_host, Field.Host)
 			Server.Entered(host.trim(), port)
 		}
 		server = app.client.checkServer(target)
@@ -69,15 +79,15 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 	}
 
 	private fun secret(method: PairMethod): String = when (method) {
-		PairMethod.Code -> code.trim().ifEmpty { fail(R.string.enter_code) }
-		PairMethod.Password -> password.ifEmpty { fail(R.string.enter_master_password) }
+		PairMethod.Code -> code.trim().ifEmpty { fail(R.string.enter_code, Field.Code) }
+		PairMethod.Password -> password.ifEmpty { fail(R.string.enter_master_password, Field.Password) }
 		PairMethod.NewPassword -> {
-			if (password != confirmation) fail(R.string.passwords_differ)
-			password.ifEmpty { fail(R.string.enter_new_master_password) }
+			if (password != confirmation) fail(R.string.passwords_differ, Field.Confirmation)
+			password.ifEmpty { fail(R.string.enter_new_master_password, Field.Password) }
 		}
 	}
 
-	private fun fail(message: Int): Nothing = throw CoreException(CoreException.Kind.Other, app.string(message))
+	private fun fail(message: Int, field: Field): Nothing = throw FieldFailure(field, app.string(message))
 
 	private fun deviceName(): String =
 		Settings.Global.getString(app.context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
@@ -86,7 +96,7 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 	private fun perform(description: String, action: suspend () -> Unit) {
 		if (working != null) return
 		working = description
-		error = null
+		clearError()
 		app.scope.launch {
 			try {
 				action()
@@ -102,6 +112,7 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 					confirmation = ""
 				}
 				error = failure.message
+				errorField = (failure as? FieldFailure)?.field
 				failures += 1
 			} finally {
 				working = null
