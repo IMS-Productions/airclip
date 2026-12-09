@@ -1,0 +1,116 @@
+package com.imsproductions.airclip
+
+import android.content.Context
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+/** The state of setup, and of pairing again with the saved server. */
+class SetupModel(private val app: AppModel, private val saved: String? = null) {
+	private val preferences = app.context.getSharedPreferences("setup", Context.MODE_PRIVATE)
+
+	var host by mutableStateOf(preferences.getString(HOST_KEY, "").orEmpty())
+	var port by mutableStateOf(preferences.getString(PORT_KEY, "443").orEmpty())
+	var password by mutableStateOf("")
+	var confirmation by mutableStateOf("")
+	var code by mutableStateOf("")
+	var showsPairing by mutableStateOf(false)
+
+	var server by mutableStateOf<ServerInfo?>(null)
+		private set
+	var working by mutableStateOf<String?>(null)
+		private set
+	var error by mutableStateOf<String?>(null)
+		private set
+	/** Counts failures, so a repeated message still takes focus. */
+	var failures by mutableStateOf(0)
+		private set
+
+	private var checked: Server? = null
+
+	val isPairingAgain get() = saved != null
+
+	fun clearError() {
+		error = null
+	}
+
+	fun connect() = perform(app.string(R.string.connecting_progress)) {
+		val target = if (saved != null) {
+			Server.Saved(saved)
+		} else {
+			if (host.isBlank()) fail(R.string.enter_host)
+			Server.Entered(host.trim(), port)
+		}
+		server = app.client.checkServer(target)
+		checked = target
+		if (saved == null) {
+			preferences.edit().putString(HOST_KEY, host.trim()).putString(PORT_KEY, port).apply()
+			showsPairing = true
+		}
+	}
+
+	fun pair(method: PairMethod) {
+		val target = checked ?: return
+		perform(app.string(R.string.pairing_progress)) {
+			val credential = app.client.pair(target, method, secret(method), deviceName())
+			if (method == PairMethod.Code) {
+				app.sounds.play(Sound.Paired)
+			}
+			if (isPairingAgain) {
+				app.finishPairingAgain(credential)
+			} else {
+				app.finishSetup(credential)
+			}
+		}
+	}
+
+	private fun secret(method: PairMethod): String = when (method) {
+		PairMethod.Code -> code.trim().ifEmpty { fail(R.string.enter_code) }
+		PairMethod.Password -> password.ifEmpty { fail(R.string.enter_master_password) }
+		PairMethod.NewPassword -> {
+			if (password != confirmation) fail(R.string.passwords_differ)
+			password.ifEmpty { fail(R.string.enter_new_master_password) }
+		}
+	}
+
+	private fun fail(message: Int): Nothing = throw CoreException(CoreException.Kind.Other, app.string(message))
+
+	private fun deviceName(): String =
+		Settings.Global.getString(app.context.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() }
+			?: "${Build.MANUFACTURER} ${Build.MODEL}"
+
+	private fun perform(description: String, action: suspend () -> Unit) {
+		if (working != null) return
+		working = description
+		error = null
+		app.scope.launch {
+			try {
+				action()
+			} catch (cancelled: CancellationException) {
+				throw cancelled
+			} catch (failure: Exception) {
+				// The server was set up, or reset, since it was checked.
+				val kind = (failure as? CoreException)?.kind
+				val info = server
+				if (kind != null && kind != CoreException.Kind.Other && info != null) {
+					server = info.copy(passwordSet = kind == CoreException.Kind.AlreadySetUp)
+					password = ""
+					confirmation = ""
+				}
+				error = failure.message
+				failures += 1
+			} finally {
+				working = null
+			}
+		}
+	}
+
+	private companion object {
+		const val HOST_KEY = "serverHost"
+		const val PORT_KEY = "serverPort"
+	}
+}
