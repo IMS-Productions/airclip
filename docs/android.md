@@ -6,7 +6,7 @@ Android does not let a background app read the clipboard, so nothing is captured
 
 ## Building
 
-You need the Android SDK with NDK 26.1.10909125, a JDK, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), and the Rust Android targets:
+You need the Android SDK with NDK 29.0.14206865, a JDK, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), and the Rust Android targets:
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
@@ -65,4 +65,4 @@ The entry's name, when and where it was added, the action buttons, then the full
 
 ### Verification
 
-- Built and run once on a Pixel 7 with Android 17, signed in to a test server with a master password. Not covered by CI, and there are no UI tests.
+- Built and run once on a Pixel 7 with Android 17, signed in to a test server with a master password. There are no UI tests.
