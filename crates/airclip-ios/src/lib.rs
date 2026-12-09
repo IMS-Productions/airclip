@@ -1,5 +1,6 @@
-//! The C interface the iOS app links against: JSON requests in, JSON replies out. Everything
-//! protocol and storage related stays in `airclip-core`.
+//! The C interface the iOS app links against, and `AirClip::call`, which the Android bridge uses:
+//! JSON requests in, JSON replies out. Everything protocol and storage related stays in
+//! `airclip-core`.
 
 mod request;
 
@@ -13,6 +14,28 @@ use std::{
 #[derive(Default)]
 pub struct AirClip {
 	state: Mutex<State>,
+}
+
+impl AirClip {
+	/// Takes a JSON request and returns {"ok": ...} or {"error": {...}}. Other bridges, such as
+	/// the Android one, call this directly.
+	pub fn call(&self, request: &[u8]) -> String {
+		let reply = catch_unwind(AssertUnwindSafe(|| {
+			// Not quoted in the error: requests carry passwords and tokens.
+			let request: Request = serde_json::from_slice(request)
+				.map_err(|_| anyhow::anyhow!("the request was not understood"))?;
+			request::handle(&self.state, request)
+		}))
+		.unwrap_or_else(|_| Err(anyhow::anyhow!("airclip stopped unexpectedly")));
+		request::reply(reply)
+	}
+
+	/// Stops sync. A failure has nowhere to go, and the client is going away.
+	pub fn close(&self) {
+		if let Ok(mut state) = self.state.lock() {
+			let _ = state.close();
+		}
+	}
 }
 
 #[unsafe(no_mangle)]
@@ -30,16 +53,12 @@ pub unsafe extern "C" fn airclip_call(
 ) -> *mut c_char {
 	// SAFETY: guaranteed by the caller.
 	let (client, request) = unsafe { (client.as_ref(), CStr::from_ptr(request)) };
-	let reply = catch_unwind(AssertUnwindSafe(|| {
-		let client = client.ok_or_else(|| anyhow::anyhow!("there is no client"))?;
-		// Not quoted in the error: requests carry passwords and tokens.
-		let request: Request = serde_json::from_slice(request.to_bytes())
-			.map_err(|_| anyhow::anyhow!("the request was not understood"))?;
-		request::handle(&client.state, request)
-	}))
-	.unwrap_or_else(|_| Err(anyhow::anyhow!("airclip stopped unexpectedly")));
+	let reply = match client {
+		Some(client) => client.call(request.to_bytes()),
+		None => request::reply(Err(anyhow::anyhow!("there is no client"))),
+	};
 	// JSON escapes NUL, so the reply cannot contain one.
-	CString::new(request::reply(reply)).map_or(std::ptr::null_mut(), CString::into_raw)
+	CString::new(reply).map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// # Safety
@@ -58,11 +77,7 @@ pub unsafe extern "C" fn airclip_free_string(reply: *mut c_char) {
 pub unsafe extern "C" fn airclip_free(client: *mut AirClip) {
 	if !client.is_null() {
 		// SAFETY: guaranteed by the caller.
-		let client = unsafe { Box::from_raw(client) };
-		if let Ok(mut state) = client.state.lock() {
-			// A failure has nowhere to go, and the client is going away.
-			let _ = state.close();
-		}
+		unsafe { Box::from_raw(client) }.close();
 	}
 }
 
