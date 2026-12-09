@@ -58,7 +58,10 @@ dependencies {
 val buildRust = tasks.register<Exec>("buildRust") {
 	val output = layout.buildDirectory.dir("rustJniLibs").get().asFile
 	workingDir = rootDir.parentFile
-	environment("ANDROID_NDK_HOME", androidComponents.sdkComponents.ndkDirectory.get().asFile.path)
+	// Both, so cargo-ndk does not see a different NDK in the runner's ANDROID_NDK_ROOT.
+	val ndk = androidComponents.sdkComponents.ndkDirectory.get().asFile.path
+	environment("ANDROID_NDK_HOME", ndk)
+	environment("ANDROID_NDK_ROOT", ndk)
 	commandLine(
 		"cargo", "ndk", "-t", "arm64-v8a", "-t", "x86_64", "-P", "28", "-o", output.path,
 		"build", "-p", "airclip-android", "--release",
