@@ -6,7 +6,7 @@ Android does not let a background app read the clipboard, so nothing is captured
 
 ## Building
 
-You need the Android SDK with NDK 29.0.14206865, a JDK, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), and the Rust Android targets:
+You need the Android SDK with NDK 30.0.16248370, a JDK, [cargo-ndk](https://github.com/bbqsrc/cargo-ndk), and the Rust Android targets:
 
 ```sh
 rustup target add aarch64-linux-android x86_64-linux-android
