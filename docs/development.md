@@ -1,6 +1,6 @@
 # Development
 
-The workspace has six crates: `airclip-protocol` (wire types and limits), `airclip-server`, `airclip-core` (the client library), `airclip-desktop`, `airclip-ios` (the C interface for the [iOS app](ios.md)), and `xtask` (packaging).
+The workspace has seven crates: `airclip-protocol` (wire types and limits), `airclip-server`, `airclip-core` (the client library), `airclip-desktop`, `airclip-ios` (the C interface for the [iOS app](ios.md)), `airclip-android` (the JNI library for the [Android app](android.md)), and `xtask` (packaging).
 
 ```sh
 cargo fmt --all -- --check
@@ -42,7 +42,7 @@ It needs `MACOS_SIGN_IDENTITY` (a Developer ID Application certificate's name, o
 - On Windows (`x86_64-pc-windows-msvc`, Rust 1.99.1), these checks have passed with the tests run using `--test-threads=1`.
 - [CI](../.github/workflows/ci.yml) passed on Linux, Windows, and macOS for commit `8796f99`; later changes have no completed CI run.
 - The [iOS app](ios.md) has been built for devices and the simulator with Xcode 27, and run only on the simulator. It has no committed UI tests.
-- Android builds are unverified. They need their target standard libraries and the NDK.
+- The [Android app](android.md) has been built on Windows and run once on a Pixel 7 with Android 17. CI does not build it.
 
 ## iOS builds with fastlane
 
