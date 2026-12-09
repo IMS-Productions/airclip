@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -230,10 +231,16 @@ private fun Status(model: AppModel) {
 private fun HistoryList(model: AppModel, listState: LazyListState, modifier: Modifier) {
 	val entries = model.entries
 	// At the top, new entries come into view. Further down, the list holds the first visible row by its key.
-	remember(entries) {
-		if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
-			listState.requestScrollToItem(0)
+	// Checked in composition, once per new list, so the scroll applies to the layout that first shows it.
+	val shown = remember { arrayOfNulls<List<Entry>>(1) }
+	if (shown[0] !== entries) {
+		shown[0] = entries
+		// Not observed, or every scrolled pixel would recompose the list.
+		@Suppress("FrequentlyChangingValue")
+		val atTop = Snapshot.withoutReadObservation {
+			listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
 		}
+		if (atTop) listState.requestScrollToItem(0)
 	}
 	val target = model.entryToFocus
 	LaunchedEffect(target, entries) {

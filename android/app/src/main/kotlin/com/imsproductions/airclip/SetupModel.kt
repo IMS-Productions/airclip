@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -58,7 +59,10 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 		server = app.client.checkServer(target)
 		checked = target
 		if (saved == null) {
-			preferences.edit().putString(HOST_KEY, host.trim()).putString(PORT_KEY, port).apply()
+			preferences.edit {
+				putString(HOST_KEY, host.trim())
+				putString(PORT_KEY, port)
+			}
 			showsPairing = true
 		}
 	}
