@@ -3,7 +3,9 @@ package com.imsproductions.airclip
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -63,6 +65,10 @@ private fun AirClipTheme(content: @Composable () -> Unit) {
 @Composable
 private fun Root(model: AppModel) {
 	val view = LocalView.current
+	val localNetwork = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission(), model::answerLocalNetwork)
+	LaunchedEffect(model.localNetworkRequest) {
+		if (model.localNetworkRequest != null) localNetwork.launch(LocalNetwork.PERMISSION)
+	}
 	LaunchedEffect(model) {
 		model.spoken.collect { message ->
 			@Suppress("DEPRECATION") // Still the most dependable way to speak a passing message.

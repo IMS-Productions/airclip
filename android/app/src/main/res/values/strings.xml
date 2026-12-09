@@ -30,6 +30,7 @@
 	<string name="connect">Connect</string>
 	<string name="connecting_progress">Connecting to the server…</string>
 	<string name="enter_host">Enter the server host name.</string>
+	<string name="local_network_denied">This server is on your local network, which needs the Nearby devices permission. Allow it in Settings, Apps, airclip, Permissions.</string>
 	<string name="pair_title">Pair this device</string>
 	<string name="sign_in_and_pair">Sign in and pair</string>
 	<string name="set_password_and_pair">Set password and pair</string>

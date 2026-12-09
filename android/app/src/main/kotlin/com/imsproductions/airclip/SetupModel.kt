@@ -12,7 +12,7 @@ import kotlinx.coroutines.launch
 
 /** The state of setup, and of pairing again with the saved server. */
 class SetupModel(private val app: AppModel, private val saved: String? = null) {
-	private val preferences = app.context.getSharedPreferences("setup", Context.MODE_PRIVATE)
+	private val preferences = app.context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
 
 	var host by mutableStateOf(preferences.getString(HOST_KEY, "").orEmpty())
 	var port by mutableStateOf(preferences.getString(PORT_KEY, "443").orEmpty())
@@ -51,9 +51,11 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 
 	fun connect() = perform(app.string(R.string.connecting_progress)) {
 		val target = if (saved != null) {
+			if (!app.allowLocalNetwork(app.serverHost())) fail(R.string.local_network_denied, Field.Host)
 			Server.Saved(saved)
 		} else {
 			if (host.isBlank()) fail(R.string.enter_host, Field.Host)
+			if (!app.allowLocalNetwork(host)) fail(R.string.local_network_denied, Field.Host)
 			Server.Entered(host.trim(), port)
 		}
 		server = app.client.checkServer(target)
@@ -124,7 +126,8 @@ class SetupModel(private val app: AppModel, private val saved: String? = null) {
 		}
 	}
 
-	private companion object {
+	companion object {
+		const val PREFERENCES = "setup"
 		const val HOST_KEY = "serverHost"
 		const val PORT_KEY = "serverPort"
 	}

@@ -22,6 +22,10 @@ Gradle finds the SDK through `ANDROID_HOME` or an `sdk.dir` line in `android/loc
 
 Every build runs `cargo ndk` for `arm64-v8a` and `x86_64` with the release profile, so the first one takes several minutes. The sounds are read from `crates/airclip-desktop/assets`, not copied.
 
+## Local network
+
+The app targets Android 17, which blocks connections to the local network without the Nearby devices permission; they only time out. When the server's host is a `.local` name or resolves to a private IPv4 or link-local address, the app asks for the permission before connecting. If it is refused, setup and sync say so and point to Settings. Servers on the internet or reached through a VPN such as Tailscale need no permission.
+
 ## Structure
 
 - `crates/airclip-android`: a JNI library with three functions, `create`, `call` and `free`, around the iOS bridge's `AirClip::call`. Requests and replies are the same JSON as on iOS.

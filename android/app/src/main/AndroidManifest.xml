@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
 	<uses-permission android:name="android.permission.INTERNET" />
+	<!-- For a server on the local network, from Android 17. Asked for only when the server is there. -->
+	<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
 	<!-- Clipboard history stays off backups, and a restore without the Keystore key starts clean. -->
 	<application

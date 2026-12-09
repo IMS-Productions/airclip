@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -122,6 +123,9 @@ class AppModel(private val app: Application) {
 	private var errorOrigin: (() -> Unit)? = null
 	/** The row the history list should give focus, once. */
 	var entryToFocus by mutableStateOf<String?>(null)
+	/** Waiting for the activity to ask for local network access. */
+	var localNetworkRequest by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+		private set
 
 	val client = AirClipClient()
 	val sounds = Sounds(app)
@@ -153,6 +157,23 @@ class AppModel(private val app: Application) {
 			delay(150)
 			announcements.emit(message)
 		}
+	}
+
+	fun serverHost(): String =
+		app.getSharedPreferences(SetupModel.PREFERENCES, Context.MODE_PRIVATE).getString(SetupModel.HOST_KEY, null).orEmpty()
+
+	/** Asks for local network access if `host` needs it. False if it is needed and refused. */
+	suspend fun allowLocalNetwork(host: String): Boolean {
+		if (!LocalNetwork.isNeeded(app, host)) return true
+		localNetworkRequest?.let { return it.await() }
+		val request = CompletableDeferred<Boolean>()
+		localNetworkRequest = request
+		return request.await()
+	}
+
+	fun answerLocalNetwork(granted: Boolean) {
+		localNetworkRequest?.complete(granted)
+		localNetworkRequest = null
 	}
 
 	fun keepOut(text: String) {
@@ -292,6 +313,10 @@ class AppModel(private val app: Application) {
 	}
 
 	private suspend fun runSync() {
+		if (!allowLocalNetwork(serverHost())) {
+			sync = SyncState.Failed(string(R.string.local_network_denied))
+			return
+		}
 		try {
 			client.start()
 		} catch (error: CoreException) {
