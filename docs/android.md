@@ -48,7 +48,7 @@ Errors take focus so they are read. While a request runs, a progress row says wh
 
 The sync status sits above the list, so it is reachable however far the history is scrolled. Then "Pair again" or "Try again" when sync has stopped, "Paste clipboard", and one row per entry.
 
-- Each row is one TalkBack stop: name and preview, then when and where it was added. Double-tap opens it. Copy, Rename, Lock and Delete are in TalkBack's actions menu and in a long-press menu.
+- Each row is one TalkBack stop: name and preview, then when and where it was added. Double-tap opens it. Copy, Rename, Lock and Delete are in TalkBack's actions menu and in a long-press menu, which the Menu key and Shift+F10 also open.
 - "Generate one-time code" is in the top bar.
 - Results are announced: added, copied, renamed, locked, deleted, and newly paired devices. Changes between connected, offline and the states that stop sync are announced; reconnecting with the same outcome is not.
 
@@ -59,7 +59,7 @@ The entry's name, when and where it was added, the action buttons, then the full
 ### Entry actions
 
 - Rename, lock, and copying a locked entry open a short form. When it closes, focus returns to where it came from, and then the result is announced.
-- Delete asks first.
+- Delete asks first. Cancelling it, closing an error, closing the one-time code form or cancelling Pair again returns focus to where it was.
 - Text from a locked entry or a one-time code is copied marked as sensitive, and Paste refuses it until the app process ends.
 - A one-time code is announced when it expires, and focus moves to "Generate a new code".
 
