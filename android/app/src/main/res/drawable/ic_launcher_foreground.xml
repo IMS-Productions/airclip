@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A clipboard, inside the adaptive icon's safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+	android:width="108dp"
+	android:height="108dp"
+	android:viewportWidth="108"
+	android:viewportHeight="108">
+	<path
+		android:fillColor="#FFFFFF"
+		android:pathData="M40,34h6a8,8 0,0 1,16 0h6a4,4 0,0 1,4 4v34a4,4 0,0 1,-4 4H40a4,4 0,0 1,-4 -4V38a4,4 0,0 1,4 -4zM54,30a4,4 0,1 0,0 8a4,4 0,1 0,0 -8zM44,48v4h20v-4zM44,58v4h20v-4z" />
+</vector>

@@ -80,6 +80,16 @@ open AirClip.xcodeproj
 
 It accepts only certificates from public authorities; a private CA installed on the phone is not used.
 
+### Android
+
+The [Android app](docs/android.md) does the same as the iOS app, with a Paste button in place of automatic capture. Building it needs the Android SDK and NDK, a JDK, and [cargo-ndk](https://github.com/bbqsrc/cargo-ndk). With a phone connected over USB debugging:
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cd android
+./gradlew installDebug
+```
+
 ## Setting up
 
 You need a server with a TLS reverse proxy such as Caddy. Building the server needs Rust and a C compiler for bundled SQLite.
@@ -121,6 +131,7 @@ Double-clicking an entry also shows its contents. **File > Minimize to tray** (C
 ## More
 
 - [iOS app](docs/ios.md): screens, entry actions, VoiceOver behavior, structure
+- [Android app](docs/android.md): building, screens, entry actions, TalkBack behavior, structure
 - [Desktop client](docs/desktop.md): capture, pausing, locked entries, sounds, announcements, pairing again, tray, settings
 - [Server](docs/server.md): deployment, devices, passwords, upgrades, backups
 - [Development](docs/development.md): checks, macOS packaging, test status, headless client

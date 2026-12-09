@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">airclip</string>
+
+	<!-- Common -->
+	<string name="back">Back</string>
+	<string name="cancel">Cancel</string>
+	<string name="close">Close</string>
+	<string name="ok">OK</string>
+	<string name="try_again">Try again</string>
+	<string name="error_title">Error</string>
+	<string name="error_spoken">Error: %1$s</string>
+	<string name="passwords_differ">The passwords do not match.</string>
+	<string name="master_password">Master password</string>
+	<string name="new_master_password">New master password</string>
+	<string name="confirm_master_password">Confirm master password</string>
+	<string name="no_master_password_note">This server has no master password. It cannot be recovered.</string>
+	<string name="enter_master_password">Enter the master password.</string>
+
+	<!-- Launch -->
+	<string name="opening_history">Opening history…</string>
+	<string name="set_up_again">Set up again</string>
+
+	<!-- Setup -->
+	<string name="connect_title">Connect to airclip</string>
+	<string name="host_label">Server host name</string>
+	<string name="host_placeholder" translatable="false">clipboard.example.com</string>
+	<string name="port_label">Port</string>
+	<string name="https_note">The connection always uses HTTPS.</string>
+	<string name="connect">Connect</string>
+	<string name="connecting_progress">Connecting to the server…</string>
+	<string name="enter_host">Enter the server host name.</string>
+	<string name="local_network_denied">This server is on your local network, which needs the Nearby devices permission. Allow it in Settings, Apps, airclip, Permissions.</string>
+	<string name="pair_title">Pair this device</string>
+	<string name="sign_in_and_pair">Sign in and pair</string>
+	<string name="set_password_and_pair">Set password and pair</string>
+	<string name="one_time_code">One-time code</string>
+	<string name="code_note">Generate a code on a device that is already set up.</string>
+	<string name="pair_with_code">Pair with code</string>
+	<string name="pairing_progress">Pairing this device…</string>
+	<string name="enter_code">Enter the one-time code.</string>
+	<string name="enter_new_master_password">Enter a master password.</string>
+
+	<!-- History -->
+	<string name="history_title">History</string>
+	<string name="generate_code">Generate one-time code</string>
+	<string name="status_connecting">Connecting to the server…</string>
+	<string name="status_syncing">Syncing…</string>
+	<string name="status_connected">Connected and synced</string>
+	<string name="status_offline">Offline. Showing saved history and retrying.</string>
+	<string name="status_unauthorized">This device is no longer authorized. Pair again to sync.</string>
+	<string name="status_replaced">The server\'s history was replaced. Pair again to sync.</string>
+	<string name="status_stopped">Sync is stopped</string>
+	<string name="status_failed">Sync stopped because of an error. %1$s</string>
+	<string name="pair_again">Pair again</string>
+	<string name="paste_clipboard">Paste clipboard</string>
+	<string name="loading_history">Loading history…</string>
+	<string name="no_entries">No history entries</string>
+	<string name="no_saved_history">No history saved on this device</string>
+	<string name="history_unreadable">Could not read history. %1$s</string>
+	<string name="device_paired">New device paired: %1$s.</string>
+	<string name="locked">Locked</string>
+	<string name="named_entry">%1$s: %2$s</string>
+	<string name="this_device">this device</string>
+	<string name="added_at_on">Added %1$s on %2$s</string>
+	<string name="added_at">Added %1$s</string>
+	<string name="added_on">Added on %1$s</string>
+	<string name="open_label">open</string>
+	<string name="show_actions">show actions</string>
+
+	<!-- Entry actions -->
+	<string name="action_copy">Copy</string>
+	<string name="action_rename">Rename</string>
+	<string name="action_lock">Lock</string>
+	<string name="action_delete">Delete</string>
+	<string name="copied">Copied.</string>
+	<string name="copy_failed">Could not copy. %1$s</string>
+	<string name="clipboard_empty">The clipboard has no text.</string>
+	<string name="paste_refused">Not added. That text came from a locked entry or a one-time code.</string>
+	<string name="added">Added to history.</string>
+	<string name="added_offline">Added. It will upload when connected.</string>
+	<string name="delete_title">Delete this entry?</string>
+	<string name="delete_message">It is removed from history on all your devices.\n\n%1$s</string>
+	<string name="deleted">Deleted.</string>
+	<string name="delete_failed">Could not delete. %1$s</string>
+	<string name="name_removed">Name removed.</string>
+	<string name="renamed">Renamed to %1$s.</string>
+	<string name="entry_locked">Entry locked.</string>
+
+	<!-- Entry -->
+	<string name="entry_title">Entry</string>
+	<string name="entry_deleted">This entry was deleted</string>
+	<string name="entry_password">Entry password</string>
+	<string name="unlock">Unlock</string>
+	<string name="unlocking">Unlocking…</string>
+	<string name="opening_entry">Opening entry…</string>
+
+	<!-- Entry forms -->
+	<string name="rename_title">Rename entry</string>
+	<string name="name_label">Name</string>
+	<string name="rename_note">Leave it empty to remove the name. Names are not encrypted.</string>
+	<string name="saving">Saving…</string>
+	<string name="lock_title">Lock entry</string>
+	<string name="password_label">Password</string>
+	<string name="confirm_password_label">Confirm password</string>
+	<string name="lock_note">The text is encrypted on every device and the server. A lock cannot be removed, and a forgotten password cannot be recovered.</string>
+	<string name="locking">Locking…</string>
+	<string name="locked_entry_title">Locked entry</string>
+	<string name="stays_locked_note">The entry stays locked.</string>
+
+	<!-- One-time codes -->
+	<string name="code_title">One-time code</string>
+	<string name="generate_code_button">Generate code</string>
+	<string name="set_password_and_generate">Set password and generate code</string>
+	<string name="generating_code">Generating a one-time code…</string>
+	<string name="code_expires">Expires at %1$s. It can be used once.</string>
+	<string name="copy_code">Copy code</string>
+	<string name="code_copied">Code copied.</string>
+	<string name="code_expired">This code has expired.</string>
+	<string name="generate_new_code">Generate a new code</string>
+</resources>
