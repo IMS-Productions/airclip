@@ -10,4 +10,4 @@ crate-type = ["cdylib", "lib"]
 
 [dependencies]
 airclip-ios = { path = "../airclip-ios" }
-jni = "0.21"
+jni = "0.22.4"
