@@ -42,7 +42,7 @@ It needs `MACOS_SIGN_IDENTITY` (a Developer ID Application certificate's name, o
 - On Windows (`x86_64-pc-windows-msvc`, Rust 1.99.1), these checks have passed with the tests run using `--test-threads=1`.
 - [CI](../.github/workflows/ci.yml) passed on Linux, Windows, and macOS for commit `8796f99`; later changes have no completed CI run.
 - The [iOS app](ios.md) has been built for devices and the simulator with Xcode 27, and run only on the simulator. It has no committed UI tests.
-- The [Android app](android.md) has been built on Windows and run once on a Pixel 7 with Android 17. The [Android workflow](../.github/workflows/android.yml) builds it, runs lint and the unit tests on pull requests that touch `android/`, `crates/` or the Cargo files, and keeps the debug APK as an artifact.
+- The [Android app](android.md) has been built on Windows and run once on a Pixel 7 with Android 17. The [Android workflow](../.github/workflows/android.yml) builds it on pull requests that touch `android/`, `crates/` or the Cargo files, and keeps the debug APK as an artifact.
 
 ## iOS builds with fastlane
 

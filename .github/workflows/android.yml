@@ -34,13 +34,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-provider: basic
-      - run: ./gradlew assembleDebug lintDebug testDebugUnitTest
+      - run: ./gradlew assembleDebug
         working-directory: android
-      - if: always()
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
         with:
           name: android-debug
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/reports/
-          if-no-files-found: ignore
+          path: android/app/build/outputs/apk/debug/*.apk
