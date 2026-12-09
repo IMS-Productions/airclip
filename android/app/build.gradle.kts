@@ -10,7 +10,7 @@ android {
 			minorApiLevel = 2
 		}
 	}
-	ndkVersion = "26.1.10909125"
+	ndkVersion = "29.0.14206865"
 
 	defaultConfig {
 		applicationId = "com.imsproductions.airclip"
